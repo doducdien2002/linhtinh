@@ -2439,8 +2439,8 @@ function syncSignalToggle(hasSignal) {
     'signal-panel-open',
   );
   el.signalToggle.classList.add(isBuy ? 'signal-state-buy' : isSell ? 'signal-state-sell' : 'signal-state-empty');
-  el.signalToggle.textContent = 'TIN HIEU';
-  el.signalToggle.title = isBuy ? 'Keo BUY dang chay' : isSell ? 'Keo SELL dang chay' : 'Chua co keo';
+  el.signalToggle.textContent = 'TÍN HIỆU';
+  el.signalToggle.title = isBuy ? 'Kèo BUY đang chạy' : isSell ? 'Kèo SELL đang chạy' : 'Chưa có kèo';
 
   if (!hasSignal) {
     signalNoticeCollapsed = true;

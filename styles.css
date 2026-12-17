@@ -2074,6 +2074,7 @@ select {
 
 .rt-toggle,
 .rt-gear {
+  white-space: nowrap;
   border: 0;
   background: transparent;
   color: #64748b;
@@ -3499,6 +3500,8 @@ body.m-layout .timeframe-more-button {
 
 /* ===================== Khóa học (learn.js) ===================== */
 .learn-open-button {
+  flex-shrink: 0;
+  white-space: nowrap;
   height: 32px;
   padding: 0 12px;
   border: 1px solid #f0b90b;
@@ -3666,19 +3669,34 @@ body.learn-open { overflow: hidden; }
 .lv-stage, .lq-stage { position: relative; height: 340px; }
 .lv-stage canvas, .lq-stage canvas { display: block; width: 100%; height: 100%; cursor: pointer; }
 .lv-caption {
-  min-height: 46px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-height: 50px;
   margin: 0 12px 4px;
-  padding: 8px 12px;
+  padding: 9px 12px;
   border-left: 3px solid #f0b90b;
   border-radius: 6px;
-  background: #1b1f2b;
+  background: linear-gradient(90deg, #1f2433, #1a1e2a);
   color: #fff;
   font-size: 14px;
   line-height: 1.5;
-  opacity: 0.55;
-  transition: opacity 0.25s;
 }
-.lv-caption.show { opacity: 1; }
+.lv-step {
+  flex-shrink: 0;
+  color: #f0b90b;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.lv-step:empty { display: none; }
+.lv-caption.enter .lv-text { animation: lvCaptionIn .45s cubic-bezier(.2, .8, .2, 1); }
+.lv-caption.enter .lv-step { animation: lvCaptionIn .3s ease-out; }
+@keyframes lvCaptionIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
 .lv-controls {
   display: flex;
   align-items: center;
@@ -3700,17 +3718,62 @@ body.learn-open { overflow: hidden; }
 .lv-controls [data-lv="voice"] { opacity: 0.55; }
 .lv-controls [data-lv="voice"].on { opacity: 1; background: #2962ff; }
 .lv-controls [hidden] { display: none; }
-.lv-progress { flex: 1; display: flex; gap: 4px; }
-.lv-progress button {
+.lv-track {
+  position: relative;
   flex: 1;
-  min-width: 0;
-  height: 6px;
-  padding: 0;
-  border-radius: 3px;
+  height: 22px;
+  cursor: pointer;
+  touch-action: none;
+}
+.lv-track::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 9px;
+  height: 4px;
+  border-radius: 2px;
   background: #2a2e39;
 }
-.lv-progress button.done { background: #8a6d0b; }
-.lv-progress button.active { background: #f0b90b; }
+.lv-fill {
+  position: absolute;
+  left: 0;
+  top: 9px;
+  height: 4px;
+  width: 0;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #c99a08, #f0b90b);
+  pointer-events: none;
+}
+.lv-fill::after {
+  content: '';
+  position: absolute;
+  right: -6px;
+  top: -4px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(240, 185, 11, .35);
+}
+.lv-controls .lv-tick {
+  position: absolute;
+  top: 6px;
+  width: 10px;
+  min-width: 0;
+  height: 10px;
+  margin-left: -5px;
+  padding: 0;
+  border: 2px solid #131722;
+  border-radius: 50%;
+  background: #4a4f5c;
+}
+.lv-controls .lv-tick.done { background: #8a6d0b; }
+.lv-controls .lv-tick.active { background: #f0b90b; transform: scale(1.25); }
+.lv-count { color: #787b86; font: 600 12px Inter, Arial, sans-serif; min-width: 34px; text-align: center; }
+.learn-video:fullscreen { display: flex; flex-direction: column; background: #131722; }
+.learn-video:fullscreen .lv-stage { flex: 1; height: auto; }
+.learn-video:fullscreen .lv-caption { font-size: 18px; }
 
 .learn-card { padding: 14px 16px; }
 .learn-card h3 { margin: 0 0 8px; color: #fff; font-size: 15px; }
@@ -3803,3 +3866,7 @@ body.learn-open { overflow: hidden; }
   .lq-stage { height: 240px; margin: 6px -16px; }
   .lv-caption { font-size: 13px; margin: 0 8px 4px; }
 }
+
+/* Toolbar items keep their labels on one line; the toolbar scrolls instead. */
+.toolbar .rt-control,
+.toolbar button { flex-shrink: 0; white-space: nowrap; }

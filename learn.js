@@ -86,8 +86,85 @@
   }
 
   // ------------------------------------------------------------- renderer
-  // Draws candles [from, upto] of a spec on a canvas, with EMAs and marks.
-  function drawChart(canvas, spec, upto, marks = []) {
+  // Draws candles of a spec on a canvas, with EMAs, volume and marks.
+  // opts (all optional, used by the video player for smooth animation):
+  //   frac   0..1, how far candle `upto` has formed (a live candle)
+  //   range  {lo, hi} price range to use (the player eases it)
+  //   markT  (mark) => 0..1, how far each drawing has been sketched in
+  //   pulse  marks to give a pulsing ring; now: time in ms for the pulse
+  //   overlay(ctx, width, height) drawn last (intro / outro cards)
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
+  const easeOut = (t) => 1 - (1 - clamp01(t)) ** 3;
+  const easeInOut = (t) => {
+    const v = clamp01(t);
+    return v < 0.5 ? 4 * v * v * v : 1 - ((-2 * v + 2) ** 3) / 2;
+  };
+  const easeBack = (t) => {
+    const v = clamp01(t);
+    const c1 = 1.70158;
+    return 1 + (c1 + 1) * (v - 1) ** 3 + c1 * (v - 1) ** 2;
+  };
+
+  function chartFrom(spec) {
+    return Math.max(0, (spec.warmup || 0) - (spec.ema?.length ? 24 : 0));
+  }
+
+  function emaLinesOf(spec) {
+    if (!spec._emaLines) {
+      const closes = spec.candles.map((c) => c[3]);
+      spec._emaLines = (spec.ema || []).map((period) => ema(closes, period));
+    }
+    return spec._emaLines;
+  }
+
+  // Price range that fits every candle, the EMAs and the marks: it stays
+  // put while candles appear, and only eases when a drawing needs more room.
+  function chartRange(spec, marks) {
+    const candles = spec.candles;
+    const from = chartFrom(spec);
+    const last = candles.length - 1;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = from; i <= last; i += 1) {
+      lo = Math.min(lo, candles[i][2]);
+      hi = Math.max(hi, candles[i][1]);
+    }
+    for (const values of emaLinesOf(spec)) {
+      for (let i = from; i <= last; i += 1) {
+        lo = Math.min(lo, values[i]);
+        hi = Math.max(hi, values[i]);
+      }
+    }
+    for (const m of marks) {
+      if (m.type === 'hline') { lo = Math.min(lo, m.price); hi = Math.max(hi, m.price); }
+      if (m.type === 'zone') { lo = Math.min(lo, m.bottom); hi = Math.max(hi, m.top); }
+    }
+    const pad = (hi - lo) * 0.08 || 1;
+    return { lo: lo - pad, hi: hi + pad };
+  }
+
+  // A candle that is still forming: price travels open -> one extreme ->
+  // the other extreme -> close, like a real live bar.
+  function formingCandle(candle, frac) {
+    const [o, h, l, c] = candle;
+    if (frac >= 1) return candle;
+    const path = c >= o ? [o, l, h, c] : [o, h, l, c];
+    const at = [0, 0.3, 0.72, 1];
+    const t = clamp01(frac);
+    let k = 1;
+    while (k < at.length - 1 && t > at[k]) k += 1;
+    const f = (t - at[k - 1]) / (at[k] - at[k - 1]);
+    const price = path[k - 1] + (path[k] - path[k - 1]) * easeInOut(f);
+    let hi = Math.max(o, price);
+    let lo = Math.min(o, price);
+    for (let n = 1; n < k; n += 1) {
+      hi = Math.max(hi, path[n]);
+      lo = Math.min(lo, path[n]);
+    }
+    return [o, hi, lo, price];
+  }
+
+  function drawChart(canvas, spec, upto, marks = [], opts = {}) {
     const dpr = window.devicePixelRatio || 1;
     const rect = canvas.getBoundingClientRect();
     const width = Math.max(200, rect.width);
@@ -101,8 +178,11 @@
     ctx.fillStyle = COLORS.bg;
     ctx.fillRect(0, 0, width, height);
 
+    const frac = opts.frac ?? 1;
+    const markT = opts.markT || (() => 1);
+    const now = opts.now ?? performance.now();
     const candles = spec.candles;
-    const from = Math.max(0, (spec.warmup || 0) - (spec.ema?.length ? 24 : 0));
+    const from = chartFrom(spec);
     const last = candles.length - 1;
     const axisW = 52;
     const plotW = width - axisW - 8;
@@ -113,30 +193,13 @@
     const volH = volume ? Math.max(28, Math.round((axisBottom - top) * 0.2)) : 0;
     const bottom = axisBottom - (volume ? volH + 8 : 0);
 
-    let lo = Infinity;
-    let hi = -Infinity;
-    for (let i = from; i <= last; i += 1) {
-      lo = Math.min(lo, candles[i][2]);
-      hi = Math.max(hi, candles[i][1]);
-    }
-    const emaLines = (spec.ema || []).map((period) => ema(candles.map((c) => c[3]), period));
-    for (const values of emaLines) {
-      for (let i = from; i <= last; i += 1) {
-        lo = Math.min(lo, values[i]);
-        hi = Math.max(hi, values[i]);
-      }
-    }
-    for (const m of marks) {
-      if (m.type === 'hline') { lo = Math.min(lo, m.price); hi = Math.max(hi, m.price); }
-      if (m.type === 'zone') { lo = Math.min(lo, m.bottom); hi = Math.max(hi, m.top); }
-    }
-    const pad = (hi - lo) * 0.08 || 1;
-    lo -= pad;
-    hi += pad;
+    const target = chartRange(spec, marks);
+    const { lo, hi } = opts.range || target;
     const y = (p) => top + (hi - p) / (hi - lo) * (bottom - top);
     const slot = plotW / (last - from + 2);
     const x = (i) => 8 + (i - from + 0.5) * slot;
     const bodyW = Math.max(1.5, Math.min(12, slot * 0.62));
+    const bar = (i) => (i === upto ? formingCandle(candles[i], frac) : candles[i]);
 
     // Grid + price axis.
     ctx.font = '11px Inter, Arial, sans-serif';
@@ -144,6 +207,7 @@
     const stepP = niceStep((hi - lo) / 5);
     for (let p = Math.ceil(lo / stepP) * stepP; p <= hi; p += stepP) {
       const yy = Math.round(y(p)) + 0.5;
+      if (yy > bottom) continue;
       ctx.strokeStyle = COLORS.grid;
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -168,6 +232,7 @@
       for (let i = from; i <= last; i += 1) vmax = Math.max(vmax, volume[i]);
       const vy0 = axisBottom;
       ctx.strokeStyle = COLORS.grid;
+      ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(0, vy0 - volH - 4 + 0.5);
       ctx.lineTo(width - axisW, vy0 - volH - 4 + 0.5);
@@ -178,44 +243,49 @@
       ctx.fillText('Vol', width - axisW + 6, vy0 - volH / 2);
       const volMarks = marks.filter((m) => m.type === 'vol');
       for (let i = from; i <= upto && i <= last; i += 1) {
-        const [o, , , c] = candles[i];
-        const hgt = Math.max(1, (volume[i] / vmax) * volH);
-        ctx.globalAlpha = volMarks.some((m) => m.i === i) ? 0.95 : 0.45;
+        const [o, , , c] = bar(i);
+        const grow = i === upto ? easeOut(frac) : 1;
+        const hgt = Math.max(1, (volume[i] / vmax) * volH * grow);
+        const lit = volMarks.find((m) => m.i === i);
+        ctx.globalAlpha = lit ? 0.45 + 0.5 * markT(lit) : 0.45;
         ctx.fillStyle = c >= o ? COLORS.up : COLORS.down;
         ctx.fillRect(Math.round(x(i)) + 0.5 - bodyW / 2, vy0 - hgt, bodyW, hgt);
       }
       ctx.globalAlpha = 1;
       for (const m of volMarks) {
         if (m.i > upto) continue;
+        const t = markT(m);
         const hgt = Math.max(1, (volume[m.i] / vmax) * volH);
-        ctx.strokeStyle = m.color || '#f0b90b';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(Math.round(x(m.i)) - bodyW / 2 - 2, vy0 - hgt - 2, bodyW + 4, hgt + 2);
-        if (m.label) label(ctx, m.label, x(m.i), vy0 - hgt - 10, m.color || '#f0b90b', 'center');
+        const color = m.color || '#f0b90b';
+        const x0 = Math.round(x(m.i)) - bodyW / 2 - 3;
+        const y0 = vy0 - hgt - 3;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.6;
+        sketchPath(ctx, rectPoints(x0, y0, bodyW + 6, hgt + 3), t, m.i);
+        if (m.label) label(ctx, m.label, x(m.i), y0 - 9, color, 'center', 'middle', clamp01((t - 0.5) * 2));
       }
       ctx.font = '11px Inter, Arial, sans-serif';
     }
 
     // Zones under the candles.
-    for (const m of marks) if (m.type === 'zone') drawZone(ctx, m, x, y, upto, slot, width - axisW);
+    for (const m of marks) if (m.type === 'zone') drawZone(ctx, m, x, y, upto, slot, width - axisW, markT(m));
 
     // EMAs.
-    if (emaLines.length) {
-      emaLines.forEach((values, n) => {
-        ctx.strokeStyle = COLORS.ema[n % COLORS.ema.length];
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        for (let i = from; i <= upto; i += 1) {
-          if (i === from) ctx.moveTo(x(i), y(values[i]));
-          else ctx.lineTo(x(i), y(values[i]));
-        }
-        ctx.stroke();
-      });
-    }
+    emaLinesOf(spec).forEach((values, n) => {
+      ctx.strokeStyle = COLORS.ema[n % COLORS.ema.length];
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (let i = from; i <= upto && i <= last; i += 1) {
+        const v = i === upto && frac < 1 ? values[i - 1] + (values[i] - values[i - 1]) * frac : values[i];
+        if (i === from) ctx.moveTo(x(i), y(v));
+        else ctx.lineTo(x(i), y(v));
+      }
+      ctx.stroke();
+    });
 
     // Candles.
     for (let i = from; i <= upto && i <= last; i += 1) {
-      const [o, h, l, c] = candles[i];
+      const [o, h, l, c] = bar(i);
       const color = c >= o ? COLORS.up : COLORS.down;
       const cx = Math.round(x(i)) + 0.5;
       ctx.strokeStyle = color;
@@ -231,26 +301,40 @@
     }
 
     // Other marks on top.
+    const pulse = opts.pulse || [];
     for (const m of marks) {
-      if (m.type === 'hline') drawHLine(ctx, m, x, y, width - axisW, axisW, width);
-      if (m.type === 'dot') drawDot(ctx, m, x, y);
-      if (m.type === 'arrow') drawArrow(ctx, m, x, y);
-      if (m.type === 'box') drawBox(ctx, m, x, y, candles, slot);
-      if (m.type === 'line') drawLine(ctx, m, x, y);
+      const t = markT(m);
+      if (t <= 0) continue;
+      if (m.type === 'hline') drawHLine(ctx, m, x, y, width - axisW, axisW, t);
+      if (m.type === 'dot') drawDot(ctx, m, x, y, t, pulse.includes(m) ? now : null);
+      if (m.type === 'arrow') drawArrow(ctx, m, x, y, t);
+      if (m.type === 'box') drawBox(ctx, m, x, y, candles, slot, t);
+      if (m.type === 'line') drawLine(ctx, m, x, y, t);
     }
 
-    // Last price tag.
+    // Live price line + tag, like the main chart.
     if (upto >= from) {
-      const c = candles[Math.min(upto, last)];
-      const yy = y(c[3]);
-      ctx.fillStyle = c[3] >= c[0] ? COLORS.up : COLORS.down;
+      const c = bar(Math.min(upto, last));
+      const yy = Math.round(y(c[3])) + 0.5;
+      const color = c[3] >= c[0] ? COLORS.up : COLORS.down;
+      ctx.strokeStyle = withAlpha(color, 0.7);
+      ctx.lineWidth = 1;
+      ctx.setLineDash([1, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x(Math.min(upto, last)) + bodyW, yy);
+      ctx.lineTo(width - axisW, yy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = color;
       ctx.fillRect(width - axisW, yy - 9, axisW, 18);
       ctx.fillStyle = '#fff';
       ctx.textAlign = 'left';
       ctx.font = '600 11px Inter, Arial, sans-serif';
       ctx.fillText(c[3].toFixed(2), width - axisW + 4, yy);
     }
-    return { x, y };
+
+    opts.overlay?.(ctx, width, height);
+    return { x, y, range: target };
   }
 
   function niceStep(raw) {
@@ -267,8 +351,10 @@
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
   }
 
-  function label(ctx, text, px, py, color, align = 'left', base = 'middle') {
-    if (!text) return;
+  function label(ctx, text, px, py, color, align = 'left', base = 'middle', alpha = 1) {
+    if (!text || alpha <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
     ctx.font = '600 11px Inter, Arial, sans-serif';
     ctx.textAlign = align;
     ctx.textBaseline = base;
@@ -279,56 +365,129 @@
     ctx.fillRect(bx - 3, by - 1, w + 6, 16);
     ctx.fillStyle = color;
     ctx.fillText(text, px, py + (base === 'middle' ? 1 : 0));
+    ctx.restore();
   }
 
-  function drawZone(ctx, m, x, y, upto, slot, right) {
+  const labelAlpha = (t) => clamp01((t - 0.55) / 0.45);
+
+  function rectPoints(x0, y0, w, h) {
+    return [[x0, y0], [x0 + w, y0], [x0 + w, y0 + h], [x0, y0 + h], [x0, y0]];
+  }
+
+  // Strokes the first `t` of a polyline with a light hand-drawn wobble, and
+  // a glowing pen tip at the head while it is still being drawn.
+  function sketchPath(ctx, pts, t, seed = 1) {
+    const lens = [];
+    let total = 0;
+    for (let k = 1; k < pts.length; k += 1) {
+      const d = Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
+      lens.push(d);
+      total += d;
+    }
+    let remain = total * clamp01(t);
+    if (remain <= 0) return;
+    let head = pts[0];
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let k = 1; k < pts.length && remain > 0; k += 1) {
+      const [ax, ay] = pts[k - 1];
+      const [bx, by] = pts[k];
+      const d = lens[k - 1] || 1;
+      const use = Math.min(d, remain);
+      remain -= use;
+      const nx = -(by - ay) / d;
+      const ny = (bx - ax) / d;
+      const n = Math.max(1, Math.ceil(use / 8));
+      for (let j = 1; j <= n; j += 1) {
+        const f = (use * j) / n / d;
+        const end = j === n && use === d;
+        const w = end ? 0 : Math.sin(seed * 1.9 + k * 2.3 + j * 0.9) * 0.7;
+        head = [ax + (bx - ax) * f + nx * w, ay + (by - ay) * f + ny * w];
+        ctx.lineTo(head[0], head[1]);
+      }
+    }
+    ctx.stroke();
+    if (t < 1) {
+      const color = ctx.strokeStyle;
+      ctx.save();
+      ctx.setLineDash([]);
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.25;
+      ctx.beginPath();
+      ctx.arc(head[0], head[1], 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.arc(head[0], head[1], 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawZone(ctx, m, x, y, upto, slot, right, t = 1) {
     const x0 = x(m.start) - slot / 2;
     const x1 = m.end != null ? x(m.end) + slot / 2 : Math.max(x0 + slot, Math.min(right - 2, x(upto) + slot * 3));
     const y0 = y(m.top);
     const y1 = y(m.bottom);
-    ctx.fillStyle = withAlpha(m.color, 0.18);
-    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-    ctx.strokeStyle = withAlpha(m.color, 0.6);
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0, y1 - y0);
-    label(ctx, m.label, x1 - 4, y0 + 8, m.color, 'right');
+    const grow = easeOut(t);
+    ctx.fillStyle = withAlpha(m.color, 0.18 * grow);
+    ctx.fillRect(x0, y0, (x1 - x0) * grow, y1 - y0);
+    ctx.strokeStyle = withAlpha(m.color, 0.75);
+    ctx.lineWidth = 1.2;
+    sketchPath(ctx, rectPoints(x0 + 0.5, y0 + 0.5, x1 - x0, y1 - y0), t, m.start);
+    label(ctx, m.label, x1 - 4, y0 + 8, m.color, 'right', 'middle', labelAlpha(t));
   }
 
-  function drawHLine(ctx, m, x, y, right, axisW, width) {
+  function drawHLine(ctx, m, x, y, right, axisW, t = 1) {
     const yy = Math.round(y(m.price)) + 0.5;
     const x0 = m.start != null ? x(m.start) : 0;
     ctx.strokeStyle = m.color;
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.3;
     ctx.setLineDash(m.dash === false ? [] : [6, 4]);
-    ctx.beginPath();
-    ctx.moveTo(x0, yy);
-    ctx.lineTo(right, yy);
-    ctx.stroke();
+    sketchPath(ctx, [[x0, yy], [right, yy]], t, m.price);
     ctx.setLineDash([]);
-    label(ctx, m.label, x0 + 4, yy - 9, m.color, 'left');
-    ctx.fillStyle = m.color;
-    ctx.fillRect(right, yy - 8, axisW, 16);
-    ctx.fillStyle = '#131722';
-    ctx.font = '600 10px Inter, Arial, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(m.price.toFixed(2), right + 4, yy + 1);
+    const a = labelAlpha(t);
+    label(ctx, m.label, x0 + 4, yy - 9, m.color, 'left', 'middle', a);
+    if (a > 0) {
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.fillStyle = m.color;
+      ctx.fillRect(right, yy - 8, axisW, 16);
+      ctx.fillStyle = '#131722';
+      ctx.font = '600 10px Inter, Arial, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(m.price.toFixed(2), right + 4, yy + 1);
+      ctx.restore();
+    }
   }
 
-  function drawDot(ctx, m, x, y) {
+  function drawDot(ctx, m, x, y, t = 1, pulseAt = null) {
     const px = x(m.i);
     const py = y(m.price);
+    if (pulseAt != null) {
+      const phase = (pulseAt % 1400) / 1400;
+      ctx.strokeStyle = withAlpha(m.color, 0.7 * (1 - phase));
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(px, py, 5 + phase * 11, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.fillStyle = m.color;
     ctx.beginPath();
-    ctx.arc(px, py, 3.5, 0, Math.PI * 2);
+    ctx.arc(px, py, Math.max(0, 3.8 * easeBack(t)), 0, Math.PI * 2);
     ctx.fill();
-    label(ctx, m.label, px, m.pos === 'below' ? py + 8 : py - 8, m.color, 'center', m.pos === 'below' ? 'top' : 'bottom');
+    label(ctx, m.label, px, m.pos === 'below' ? py + 8 : py - 8, m.color, 'center', m.pos === 'below' ? 'top' : 'bottom', labelAlpha(t));
   }
 
-  function drawArrow(ctx, m, x, y) {
+  function drawArrow(ctx, m, x, y, t = 1) {
     const px = x(m.i);
     const up = m.dir === 'up';
-    const py = y(m.price) + (up ? 10 : -10);
+    const drop = (1 - easeOut(t)) * 16;
+    const py = y(m.price) + (up ? 10 + drop : -10 - drop);
     const len = 18;
+    ctx.save();
+    ctx.globalAlpha = clamp01(t * 2);
     ctx.strokeStyle = m.color;
     ctx.fillStyle = m.color;
     ctx.lineWidth = 2;
@@ -342,10 +501,11 @@
     ctx.lineTo(px + 5, py + (up ? 6 : -6));
     ctx.closePath();
     ctx.fill();
-    label(ctx, m.label, px, py + (up ? len + 4 : -len - 4), m.color, 'center', up ? 'top' : 'bottom');
+    ctx.restore();
+    label(ctx, m.label, px, py + (up ? len + 4 : -len - 4), m.color, 'center', up ? 'top' : 'bottom', labelAlpha(t));
   }
 
-  function drawBox(ctx, m, x, y, candles, slot) {
+  function drawBox(ctx, m, x, y, candles, slot, t = 1) {
     let lo = Infinity;
     let hi = -Infinity;
     for (let i = m.from; i <= m.to; i += 1) {
@@ -355,21 +515,37 @@
     const x0 = x(m.from) - slot * 0.7;
     const x1 = x(m.to) + slot * 0.7;
     ctx.strokeStyle = m.color;
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.5;
     ctx.setLineDash([4, 3]);
-    ctx.strokeRect(x0, y(hi) - 4, x1 - x0, y(lo) - y(hi) + 8);
+    sketchPath(ctx, rectPoints(x0, y(hi) - 4, x1 - x0, y(lo) - y(hi) + 8), t, m.from);
     ctx.setLineDash([]);
-    label(ctx, m.label, (x0 + x1) / 2, y(hi) - 8, m.color, 'center', 'bottom');
+    label(ctx, m.label, (x0 + x1) / 2, y(hi) - 8, m.color, 'center', 'bottom', labelAlpha(t));
   }
 
-  function drawLine(ctx, m, x, y) {
+  function drawLine(ctx, m, x, y, t = 1) {
     ctx.strokeStyle = m.color;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    m.points.forEach(([i, p], n) => (n ? ctx.lineTo(x(i), y(p)) : ctx.moveTo(x(i), y(p))));
-    ctx.stroke();
+    ctx.lineWidth = 1.8;
+    sketchPath(ctx, m.points.map(([i, p]) => [x(i), y(p)]), t, m.points[0][0]);
     const [li, lp] = m.points.at(-1);
-    label(ctx, m.label, x(li) + 6, y(lp), m.color, 'left');
+    label(ctx, m.label, x(li) + 6, y(lp), m.color, 'left', 'middle', labelAlpha(t));
+  }
+
+  // Wraps text into lines that fit maxWidth (canvas has no text wrapping).
+  function wrapLines(ctx, text, maxWidth) {
+    const words = String(text).split(/\s+/);
+    const lines = [];
+    let line = '';
+    for (const w of words) {
+      const test = line ? `${line} ${w}` : w;
+      if (ctx.measureText(test).width > maxWidth && line) {
+        lines.push(line);
+        line = w;
+      } else {
+        line = test;
+      }
+    }
+    if (line) lines.push(line);
+    return lines;
   }
 
   // ---------------------------------------------------------------- narration
@@ -378,8 +554,23 @@
     voice: null,
     pickVoice() {
       if (!this.supported) return null;
-      const voices = window.speechSynthesis.getVoices();
-      this.voice = voices.find((v) => /^vi/i.test(v.lang)) || null;
+      // Prefer a natural female Vietnamese voice: Edge "HoaiMy (Natural)",
+      // iOS "Linh", Android "Google tiếng Việt"; the offline Windows voice
+      // "Microsoft An" sounds robotic, so it is the last resort.
+      const score = (v) => {
+        const name = v.name || '';
+        let s = 0;
+        if (/HoaiMy/i.test(name)) s += 100;
+        if (/Linh/i.test(name)) s += 80;
+        if (/Natural|Online|Neural|Enhanced|Premium/i.test(name)) s += 50;
+        if (/Google/i.test(name)) s += 40;
+        if (/NamMinh/i.test(name)) s += 10;
+        if (/\bAn\b/.test(name) && v.localService) s -= 20;
+        return s;
+      };
+      const voices = window.speechSynthesis.getVoices().filter((v) => /^vi/i.test(v.lang));
+      voices.sort((a, b) => score(b) - score(a));
+      this.voice = voices[0] || null;
       return this.voice;
     },
     say(text, onEnd) {
@@ -388,7 +579,8 @@
       const u = new SpeechSynthesisUtterance(text);
       u.lang = 'vi-VN';
       if (this.voice || this.pickVoice()) u.voice = this.voice;
-      u.rate = 1.05;
+      u.rate = 1;
+      u.pitch = 1;
       u.onend = onEnd;
       u.onerror = onEnd;
       window.speechSynthesis.speak(u);
@@ -401,28 +593,54 @@
   if (speech.supported) window.speechSynthesis.onvoiceschanged = () => speech.pickVoice();
 
   // ------------------------------------------------------------------ player
-  function createPlayer(root, spec, onFinish) {
+  // A frame-by-frame player: candles form live, each step's drawings are
+  // sketched in one after another, the price range eases, and the video
+  // opens with a title card and ends with a summary card.
+  function createPlayer(root, spec, info, onFinish) {
     const canvas = $('canvas', root);
     const caption = $('.lv-caption', root);
+    const captionStep = $('.lv-step', root);
+    const captionText = $('.lv-text', root);
     const playBtn = $('[data-lv="play"]', root);
-    const bar = $('.lv-progress', root);
+    const track = $('.lv-track', root);
+    const fill = $('.lv-fill', root);
+    const counter = $('.lv-count', root);
     const speedBtn = $('[data-lv="speed"]', root);
     const voiceBtn = $('[data-lv="voice"]', root);
+    const fullBtn = $('[data-lv="full"]', root);
     const steps = spec.steps;
     const first = Math.max(0, (spec.warmup || 0) - 1);
+    const last = spec.candles.length - 1;
+    const CANDLE_MS = 320; // time for one candle to form at 1x
+    const INTRO_MS = 2800;
+    const MARK_MS = 850; // time to sketch one drawing
+    const MARK_GAP = 260; // delay between drawings of the same step
     const p = {
       upto: first,
+      frac: 1,
       stepIndex: -1,
+      stepStart: 0,
+      holdUntil: 0,
+      inStep: false,
       playing: false,
+      phase: 'intro',
+      phaseStart: performance.now(),
       speed: 1,
       // Narration is on by default when the device has a Vietnamese voice.
       voice: window.localStorage.getItem('craziiLearn.voice') !== '0',
-      timer: null,
-      holdUntil: 0,
       waitingSpeech: false,
+      speechGuard: 0,
+      range: null,
+      lastFrame: 0,
+      raf: 0,
+      ui: {},
     };
 
-    bar.innerHTML = steps.map((_, n) => `<button type="button" data-step="${n}" aria-label="Bước ${n + 1}"></button>`).join('');
+    track.insertAdjacentHTML('beforeend', steps.map((s, n) => {
+      const left = ((s.at - first) / Math.max(1, last - first)) * 100;
+      return `<button type="button" class="lv-tick" data-step="${n}" style="left:${left.toFixed(2)}%" aria-label="Bước ${n + 1}"></button>`;
+    }).join(''));
+    const ticks = [...track.querySelectorAll('.lv-tick')];
     const syncVoiceButton = () => { voiceBtn.hidden = !speech.pickVoice(); };
     syncVoiceButton();
     if (speech.supported) window.speechSynthesis.addEventListener?.('voiceschanged', syncVoiceButton);
@@ -443,122 +661,327 @@
       return [...kept, ...current];
     }
 
-    function render() {
-      drawChart(canvas, spec, p.upto, marks());
-      [...bar.children].forEach((b, n) => {
-        b.classList.toggle('done', n < p.stepIndex);
-        b.classList.toggle('active', n === p.stepIndex);
-      });
-      playBtn.textContent = p.playing ? '❚❚' : (p.stepIndex === steps.length - 1 && p.upto >= spec.candles.length - 1 ? '↻' : '▶');
-      speedBtn.textContent = `${p.speed}x`;
-      voiceBtn.classList.toggle('on', p.voice);
-      voiceBtn.title = p.voice ? 'Tắt đọc lời giảng' : 'Bật đọc lời giảng';
+    function markT(now) {
+      const current = p.stepIndex >= 0 ? steps[p.stepIndex].marks : [];
+      return (m) => {
+        const k = current.indexOf(m);
+        if (k < 0) return 1;
+        return clamp01((now - p.stepStart - k * MARK_GAP) / MARK_MS);
+      };
     }
 
-    function showStep(n) {
+    function stepMarksDuration(n) {
+      const count = steps[n].marks.length;
+      return count ? (count - 1) * MARK_GAP + MARK_MS : 0;
+    }
+
+    // --- title and summary cards drawn over the chart
+    function introOverlay(now) {
+      // Before playback starts the card just waits, fully shown.
+      const t = p.playing ? (now - p.phaseStart) / INTRO_MS : 0.5;
+      const fade = t < 0.78 ? 1 : 1 - easeInOut((t - 0.78) / 0.22);
+      return (ctx, w, h) => {
+        if (fade <= 0) return;
+        ctx.save();
+        ctx.globalAlpha = fade;
+        const g = ctx.createLinearGradient(0, 0, 0, h);
+        g.addColorStop(0, 'rgba(13, 16, 24, 0.94)');
+        g.addColorStop(1, 'rgba(13, 16, 24, 0.82)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+        const rise = (1 - easeOut(t * 2.2)) * 14;
+        const cx = w / 2;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#f0b90b';
+        ctx.font = '700 12px Inter, Arial, sans-serif';
+        ctx.fillText(`BÀI ${info.no} · KIM CHỈ VÀNG`, cx, h / 2 - 46 + rise);
+        ctx.fillStyle = '#fff';
+        ctx.font = `800 ${w < 420 ? 20 : 26}px Inter, Arial, sans-serif`;
+        const lines = wrapLines(ctx, info.title, w - 48).slice(0, 2);
+        lines.forEach((line, n) => ctx.fillText(line, cx, h / 2 - 12 + n * 30 + rise));
+        const afterTitle = h / 2 - 12 + (lines.length - 1) * 30;
+        ctx.fillStyle = '#b2b5be';
+        ctx.font = '500 13px Inter, Arial, sans-serif';
+        ctx.fillText(info.subtitle || '', cx, afterTitle + 30 + rise);
+        // A gold stroke sketched under the title.
+        ctx.strokeStyle = '#f0b90b';
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = 'round';
+        sketchPath(ctx, [[cx - 60, afterTitle + 52], [cx + 60, afterTitle + 52]], easeInOut((t - 0.15) / 0.35), 7);
+        ctx.lineCap = 'butt';
+        ctx.restore();
+      };
+    }
+
+    function outroOverlay(now) {
+      const t = easeOut((now - p.phaseStart) / 700);
+      return (ctx, w, h) => {
+        ctx.save();
+        ctx.globalAlpha = t;
+        ctx.fillStyle = 'rgba(13, 16, 24, 0.9)';
+        ctx.fillRect(0, 0, w, h);
+        const pad = Math.max(22, Math.min(60, w * 0.08));
+        const maxW = w - pad * 2;
+        let yy = Math.max(28, h * 0.14);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = '#f0b90b';
+        ctx.font = '700 12px Inter, Arial, sans-serif';
+        ctx.fillText('TÓM TẮT BÀI HỌC', pad, yy);
+        yy += 24;
+        ctx.font = `600 ${w < 420 ? 13 : 15}px Inter, Arial, sans-serif`;
+        const lineH = w < 420 ? 19 : 22;
+        (info.summary || []).forEach((item, n) => {
+          const show = clamp01(((now - p.phaseStart) - 300 - n * 350) / 500);
+          if (show <= 0) return;
+          ctx.globalAlpha = t * show;
+          ctx.fillStyle = '#26a69a';
+          ctx.fillText('✓', pad, yy + (1 - show) * 6);
+          ctx.fillStyle = '#fff';
+          const lines = wrapLines(ctx, item, maxW - 22);
+          lines.forEach((line, k) => ctx.fillText(line, pad + 22, yy + k * lineH + (1 - show) * 6));
+          yy += lines.length * lineH + 10;
+        });
+        ctx.globalAlpha = t;
+        ctx.fillStyle = '#787b86';
+        ctx.font = '500 12px Inter, Arial, sans-serif';
+        ctx.fillText('Bấm ↻ để xem lại · Kéo xuống làm checklist và câu hỏi', pad, h - 30);
+        ctx.restore();
+      };
+    }
+
+    // --- one animation frame
+    function render(now) {
+      const list = marks();
+      const target = chartRange(spec, list);
+      if (!p.range) p.range = { ...target };
+      p.range.lo += (target.lo - p.range.lo) * 0.12;
+      p.range.hi += (target.hi - p.range.hi) * 0.12;
+      const current = p.stepIndex >= 0 ? steps[p.stepIndex].marks : [];
+      const overlay = p.phase === 'intro' ? introOverlay(now) : p.phase === 'end' ? outroOverlay(now) : null;
+      drawChart(canvas, spec, p.upto, list, {
+        frac: p.frac,
+        range: p.range,
+        markT: markT(now),
+        now,
+        pulse: current.filter((m) => m.type === 'dot'),
+        overlay,
+      });
+      syncControls();
+    }
+
+    // Only touch the DOM when something it shows has changed.
+    function setUi(key, value, apply) {
+      if (p.ui[key] === value) return;
+      p.ui[key] = value;
+      apply(value);
+    }
+
+    function syncControls() {
+      const done = (p.upto + p.frac - 1 - first) / Math.max(1, last - first);
+      setUi('fill', Math.round(clamp01(done) * 1000), (v) => { fill.style.width = `${v / 10}%`; });
+      const ended = p.phase === 'end';
+      setUi('play', p.playing ? 'pause' : ended ? 'again' : 'play', (v) => {
+        playBtn.textContent = v === 'pause' ? '❚❚' : v === 'again' ? '↻' : '▶';
+        playBtn.setAttribute('aria-label', v === 'pause' ? 'Dừng' : 'Phát');
+      });
+      setUi('count', `${Math.max(0, p.stepIndex + 1)}/${steps.length}`, (v) => { counter.textContent = v; });
+      setUi('step', p.stepIndex, (v) => ticks.forEach((b, n) => {
+        b.classList.toggle('done', n < v);
+        b.classList.toggle('active', n === v);
+      }));
+      setUi('speed', p.speed, (v) => { speedBtn.textContent = `${v}x`; });
+      setUi('voice', p.voice, (v) => {
+        voiceBtn.classList.toggle('on', v);
+        voiceBtn.title = v ? 'Tắt đọc lời giảng' : 'Bật đọc lời giảng';
+      });
+    }
+
+    function setCaption(n) {
+      if (n < 0) {
+        captionStep.textContent = '';
+        captionText.textContent = info.title;
+        return;
+      }
+      captionStep.textContent = `Bước ${n + 1}/${steps.length}`;
+      captionText.textContent = steps[n].text;
+      caption.classList.remove('enter');
+      void caption.offsetWidth; // restart the entrance animation
+      caption.classList.add('enter');
+    }
+
+    function showStep(n, now, animate = true) {
       p.stepIndex = n;
+      p.stepStart = animate ? now : now - 60000;
       const s = steps[n];
-      caption.textContent = s.text;
-      caption.classList.add('show');
+      setCaption(n);
       const readMs = Math.max(2600, s.text.length * 55) + (s.hold ? s.hold * 400 : 0);
-      p.holdUntil = Date.now() + readMs / p.speed;
+      p.holdUntil = now + Math.max(readMs / p.speed, stepMarksDuration(n) + 600);
+      p.inStep = true;
       p.waitingSpeech = false;
       if (p.voice && p.playing && speech.voice) {
         p.waitingSpeech = speech.say(s.text, () => { p.waitingSpeech = false; });
         // Some browsers never fire onend: stop waiting after a generous read time.
-        const guard = Date.now() + s.text.length * 110 + 2000;
-        p.speechGuard = guard;
+        p.speechGuard = now + s.text.length * 110 + 2000;
       }
-      render();
     }
 
-    function tick() {
-      if (!p.playing) return;
+    function advance(now, dt) {
+      if (p.phase === 'intro') {
+        if (now - p.phaseStart >= INTRO_MS) {
+          p.phase = 'run';
+          p.phaseStart = now;
+        }
+        return;
+      }
+      if (p.phase === 'end') return;
+      if (p.inStep) {
+        if (p.waitingSpeech && now > p.speechGuard) p.waitingSpeech = false;
+        if (now < p.holdUntil || p.waitingSpeech) return;
+        p.inStep = false;
+      }
       const next = steps[p.stepIndex + 1];
-      if (p.waitingSpeech && Date.now() > (p.speechGuard || 0)) p.waitingSpeech = false;
-      if (Date.now() < p.holdUntil || p.waitingSpeech) {
-        p.timer = window.setTimeout(tick, 120);
+      if (p.frac >= 1 && next && p.upto >= next.at) {
+        showStep(p.stepIndex + 1, now);
         return;
       }
-      if (next && p.upto >= next.at) {
-        showStep(p.stepIndex + 1);
-        p.timer = window.setTimeout(tick, 120);
+      if (p.frac < 1) {
+        p.frac = Math.min(1, p.frac + (dt * p.speed) / CANDLE_MS);
         return;
       }
-      if (p.upto < spec.candles.length - 1) {
+      if (p.upto < last) {
         p.upto += 1;
-        render();
-        p.timer = window.setTimeout(tick, 150 / p.speed);
+        p.frac = 0;
         return;
       }
+      p.phase = 'end';
+      p.phaseStart = now;
       p.playing = false;
-      render();
       onFinish?.();
     }
 
+    function frame(now) {
+      const dt = Math.min(64, now - (p.lastFrame || now));
+      p.lastFrame = now;
+      if (p.playing) advance(now, dt);
+      if (!document.hidden) render(now);
+      p.raf = window.requestAnimationFrame(frame);
+    }
+
+    function restart(now) {
+      p.upto = first;
+      p.frac = 1;
+      p.stepIndex = -1;
+      p.inStep = false;
+      p.phase = 'intro';
+      p.phaseStart = now;
+      setCaption(-1);
+    }
+
     function play() {
-      if (p.stepIndex === steps.length - 1 && p.upto >= spec.candles.length - 1) {
-        p.upto = first;
-        p.stepIndex = -1;
-        caption.classList.remove('show');
-      }
+      const now = performance.now();
+      if (p.phase === 'end') restart(now);
+      if (p.phase === 'intro' && p.stepIndex < 0) p.phaseStart = now;
       p.playing = true;
-      p.holdUntil = 0;
-      window.clearTimeout(p.timer);
-      tick();
+      // Re-read the current step when resuming in the middle of it.
+      if (p.inStep && p.stepIndex >= 0 && p.voice && speech.voice) {
+        p.holdUntil = Math.max(p.holdUntil, now + 1200);
+        p.waitingSpeech = speech.say(steps[p.stepIndex].text, () => { p.waitingSpeech = false; });
+        p.speechGuard = now + steps[p.stepIndex].text.length * 110 + 2000;
+      }
     }
 
     function pause() {
       p.playing = false;
-      window.clearTimeout(p.timer);
       speech.stop();
       p.waitingSpeech = false;
-      render();
     }
 
-    function seek(n) {
-      window.clearTimeout(p.timer);
+    // Jump to a step: its drawings are sketched in again.
+    function seekStep(n) {
+      const now = performance.now();
       speech.stop();
+      p.phase = 'run';
       p.upto = steps[n].at;
-      showStep(n);
-      if (p.playing) p.timer = window.setTimeout(tick, 120);
+      p.frac = 1;
+      showStep(n, now);
+    }
+
+    // Scrub to a point on the track: drawings appear already finished.
+    function seekRatio(ratio) {
+      const now = performance.now();
+      speech.stop();
+      p.waitingSpeech = false;
+      p.phase = 'run';
+      p.upto = Math.round(first + clamp01(ratio) * (last - first));
+      p.frac = 1;
+      let n = -1;
+      steps.forEach((s, k) => { if (s.at <= p.upto) n = k; });
+      if (n >= 0) {
+        showStep(n, now, false);
+        p.holdUntil = now;
+        p.inStep = false;
+      } else {
+        p.stepIndex = -1;
+        setCaption(-1);
+      }
     }
 
     playBtn.addEventListener('click', () => (p.playing ? pause() : play()));
-    bar.addEventListener('click', (event) => {
-      const b = event.target.closest('[data-step]');
-      if (b) seek(Number(b.dataset.step));
+    canvas.addEventListener('click', () => (p.playing ? pause() : play()));
+    let dragging = false;
+    const ratioAt = (event) => {
+      const r = track.getBoundingClientRect();
+      return (event.clientX - r.left) / r.width;
+    };
+    track.addEventListener('pointerdown', (event) => {
+      const tick = event.target.closest('[data-step]');
+      if (tick) {
+        seekStep(Number(tick.dataset.step));
+        return;
+      }
+      dragging = true;
+      track.setPointerCapture?.(event.pointerId);
+      seekRatio(ratioAt(event));
     });
+    track.addEventListener('pointermove', (event) => { if (dragging) seekRatio(ratioAt(event)); });
+    const endDrag = () => { dragging = false; };
+    track.addEventListener('pointerup', endDrag);
+    track.addEventListener('pointercancel', endDrag);
     speedBtn.addEventListener('click', () => {
       p.speed = p.speed === 1 ? 1.5 : p.speed === 1.5 ? 2 : 1;
-      render();
     });
     voiceBtn.addEventListener('click', () => {
       p.voice = !p.voice;
       window.localStorage.setItem('craziiLearn.voice', p.voice ? '1' : '0');
-      if (!p.voice) speech.stop();
-      render();
+      if (!p.voice) {
+        speech.stop();
+        p.waitingSpeech = false;
+      }
     });
-    canvas.addEventListener('click', () => (p.playing ? pause() : play()));
-
-    const resize = () => render();
-    window.addEventListener('resize', resize);
-    render();
-    caption.textContent = 'Video đang bắt đầu…';
-    caption.classList.add('show');
+    fullBtn.addEventListener('click', () => {
+      if (document.fullscreenElement) document.exitFullscreen?.();
+      else root.requestFullscreen?.();
+    });
+    if (!root.requestFullscreen) fullBtn.hidden = true;
 
     // Pause when the tab is hidden, like a real video player.
     const onVisibility = () => { if (document.hidden && p.playing) pause(); };
     document.addEventListener('visibilitychange', onVisibility);
 
+    setCaption(-1);
+    p.raf = window.requestAnimationFrame(frame);
+
     return {
       play,
       destroy() {
         pause();
-        window.removeEventListener('resize', resize);
+        window.cancelAnimationFrame(p.raf);
         document.removeEventListener('visibilitychange', onVisibility);
+        if (document.fullscreenElement === root) document.exitFullscreen?.();
       },
-      redraw: render,
+      redraw: () => render(performance.now()),
     };
   }
 
@@ -709,12 +1132,14 @@
           ${lesson.video.ema.map((p, n) => `<span class="lv-ema" style="color:${COLORS.ema[n]}">EMA ${p}</span>`).join('')}
           <span class="lv-tag">Video minh họa</span></div>
         <div class="lv-stage"><canvas></canvas></div>
-        <div class="lv-caption"></div>
+        <div class="lv-caption"><span class="lv-step"></span><span class="lv-text"></span></div>
         <div class="lv-controls">
-          <button type="button" data-lv="play" aria-label="Phát / dừng">▶</button>
-          <div class="lv-progress"></div>
+          <button type="button" data-lv="play" aria-label="Phát">▶</button>
+          <div class="lv-track"><div class="lv-fill"></div></div>
+          <span class="lv-count">0/0</span>
           <button type="button" data-lv="speed" aria-label="Tốc độ">1x</button>
           <button type="button" data-lv="voice" aria-label="Đọc lời giảng">🔊</button>
+          <button type="button" data-lv="full" aria-label="Toàn màn hình" title="Toàn màn hình">⛶</button>
         </div>
       </section>
       ${yt ? `<section class="learn-card"><h3>Video bài giảng</h3><div class="learn-yt"><iframe src="${yt}" title="Video bài ${lesson.no}" allow="encrypted-media; picture-in-picture" allowfullscreen loading="lazy"></iframe></div></section>` : ''}
@@ -766,7 +1191,7 @@
     }));
     syncCount();
 
-    const player = createPlayer($('.learn-video', body), lesson.video, () => {
+    const player = createPlayer($('.learn-video', body), lesson.video, lesson, () => {
       updateLessonProgress(lesson, { watched: true });
       refreshHeaderStatus();
     });
