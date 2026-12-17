@@ -32,8 +32,9 @@ def lesson_broker_safety():
         step(drop, 'Không ai biết chắc giá sẽ đi đâu. Hứa lãi cố định là dấu hiệu lừa đảo, dù họ khoe ảnh lãi đẹp đến đâu.',
              hline(top, 'Giá "kèo VIP"', RED, start=call), zone(top, ch.c[drop][3], call, drop, 'Lỗ', RED)),
         step(drop + 1, 'Sàn thật có GIẤY PHÉP của cơ quan tài chính (như FCA Anh, ASIC Úc, CySEC Síp). Tra số giấy phép trên chính trang của cơ quan đó, không tin ảnh chụp.'),
-        step(drop + 2, 'Nạp ít, RÚT THỬ trước. Sàn ma thường cho số dư tăng đẹp nhưng không rút được, hoặc đòi "phí mở khóa" mới cho rút.'),
-        step(drop + 3, 'Không đưa mật khẩu, mã OTP cho ai. Không nhận "ủy thác", không cho người khác giao dịch hộ tài khoản của mình.', hold=4),
+        step(drop + 2, 'Ví dụ Exness, VT Markets, GTC đều có công ty được cấp phép tốt, nhưng tài khoản người Việt thường mở ở công ty con tại Seychelles, Mauritius hay Vanuatu: được bảo vệ ít hơn. Xem tên công ty ghi trên hợp đồng của BẠN.'),
+        step(drop + 3, 'Nạp ít, RÚT THỬ trước. Sàn ma thường cho số dư tăng đẹp nhưng không rút được, hoặc đòi "phí mở khóa" mới cho rút.'),
+        step(drop + 4, 'Không đưa mật khẩu, mã OTP cho ai. Không nhận "ủy thác", không cho người khác giao dịch hộ tài khoản của mình.', hold=4),
         step(ch.i(), 'Lưu ý: giao dịch vàng qua sàn nước ngoài chưa được cấp phép tại Việt Nam. Rủi ro mất tiền, kể cả do sàn, là của người giao dịch.', hold=5),
     ]
     vid = video(ch, steps, start='2026-12-12T19:00')
@@ -51,13 +52,18 @@ def lesson_broker_safety():
         [('Kiểm tra giấy phép', [
             'Tìm số giấy phép ở cuối trang web của sàn, rồi tự mở trang của cơ quan cấp phép (FCA, ASIC, CySEC...) để tra số đó. Tên công ty và tên miền phải khớp.',
             'Một sàn có thể có nhiều công ty con; giấy phép của công ty con ở nơi khác không bảo vệ tài khoản mở ở công ty không có giấy phép.']),
+         ('Ví dụ một số sàn lớn nhiều người Việt dùng', [
+            'Exness: công ty con có giấy phép FCA (Anh), CySEC (Síp), FSCA (Nam Phi); tài khoản khách quốc tế thường thuộc Exness (SC) Ltd, giấy phép FSA Seychelles.',
+            'VT Markets: có giấy phép ASIC (Úc), FSCA (Nam Phi); tài khoản khách quốc tế thường thuộc VT Markets Ltd, giấy phép FSC Mauritius.',
+            'GTC (GTCFX): tập đoàn có công ty liên kết được FCA (Anh), ASIC (Úc) cấp phép; tài khoản khách quốc tế thường thuộc công ty đăng ký ở Vanuatu hoặc Anjouan.',
+            'Đây là ví dụ để học cách kiểm tra, không phải lời khuyên chọn sàn. Thông tin giấy phép thay đổi theo thời gian: luôn tự tra tên công ty ghi trong hợp đồng mở tài khoản của bạn trên trang cơ quan cấp phép.']),
          ('Dấu hiệu lừa đảo', [
             'Cam kết lãi cố định, "bao lỗ", giới thiệu người khác để nhận hoa hồng nhiều tầng.',
             'Người lạ chủ động làm quen rồi rủ đầu tư, nhóm chat khoe lãi liên tục, sàn lạ không ai biết, đòi phí mới cho rút tiền.',
             'Nếu bị lừa: dừng chuyển tiền, lưu tin nhắn và chứng từ, báo công an nơi cư trú.']),
          ('Pháp lý', [
             'Tại Việt Nam, giao dịch vàng và ngoại hối qua sàn nước ngoài chưa được cấp phép. Người giao dịch tự chịu rủi ro và khó được bảo vệ khi có tranh chấp.'])],
-        ['Đã tra giấy phép trên trang cơ quan cấp phép', 'Đã rút thử một khoản nhỏ thành công', 'Bật xác thực 2 lớp cho tài khoản',
+        ['Biết tài khoản của mình thuộc công ty nào, ở nước nào', 'Đã tra giấy phép trên trang cơ quan cấp phép', 'Đã rút thử một khoản nhỏ thành công', 'Bật xác thực 2 lớp cho tài khoản',
          'Không chia sẻ mật khẩu, OTP', 'Không theo nhóm cam kết lãi'],
         ['Tin ảnh chụp giấy phép mà không tự tra.', 'Nạp thêm tiền để "mở khóa" rút tiền.'],
         vid, quiz)

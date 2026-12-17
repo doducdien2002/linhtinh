@@ -853,20 +853,24 @@ def lesson_risk():
 
 
 PARTS = [
-    ('Phần 1 · Nhập môn', 'Vàng, sàn an toàn, nến, lệnh, MT5, đòn bẩy, phiên và tin tức',
-     ['xauusd', 'an-toan-san', 'nen-nhat', 'mua-ban', 'loai-lenh', 'mt5', 'don-bay', 'phien', 'tin-tuc']),
-    ('Phần 2 · Đọc biểu đồ', 'Cấu trúc, hỗ trợ kháng cự, cung cầu, khối lượng, mô hình',
-     ['cau-truc', 'ho-tro-khang-cu', 'cung-cau', 'khoi-luong', 'trendline', 'sideway', 'hai-dinh', 'da-khung']),
+    ('Phần 1 · Nhập môn', 'Vàng, sàn an toàn, nến, lệnh, MT5, đòn bẩy, chi phí, phiên và tin tức',
+     ['xauusd', 'an-toan-san', 'nen-nhat', 'mua-ban', 'loai-lenh', 'mt5', 'don-bay', 'phi-qua-dem', 'phien',
+      'tin-tuc', 'vi-sao-vang']),
+    ('Phần 2 · Đọc biểu đồ', 'Cấu trúc, cản, cung cầu, khối lượng, Fibonacci và các mô hình giá',
+     ['cau-truc', 'ho-tro-khang-cu', 'quet-dung-lo', 'cung-cau', 'khoi-luong', 'trendline', 'fibonacci', 'sideway',
+      'hai-dinh', 'vai-dau-vai', 'co-tam-giac', 'da-khung']),
     ('Phần 3 · Công cụ và tín hiệu', 'Chart KIM CHỈ VÀNG, EMA, vùng RT và các mẫu nến vào lệnh',
-     ['dung-kim-chi-vang', 'ema', 'rt', 'nhan-chim', 'pin-bar', 'ba-nen']),
-    ('Phần 4 · Quản lý vốn và kỷ luật', 'Tính lot, quản lý lệnh, tâm lý và luyện tập',
-     ['quan-ly-von', 'tinh-lot', 'quan-ly-lenh', 'tam-ly', 'tap-luyen', 'quy-trinh']),
+     ['dung-kim-chi-vang', 'ema', 'rt', 'nhan-chim', 'pin-bar', 'ba-nen', 'nen-full-luc', 'no-supply-demand']),
+    ('Phần 4 · Quản lý vốn và kỷ luật', 'Tính lot, quản lý lệnh, kỳ vọng, tâm lý và luyện tập',
+     ['quan-ly-von', 'tinh-lot', 'quan-ly-lenh', 'ky-vong', 'tam-ly', 'tap-luyen', 'quy-trinh']),
+    ('Phần 5 · Thực hành', 'Đi trọn từng lệnh từ phân tích đến nhật ký',
+     ['vi-du-mua', 'vi-du-ban', 'vi-du-dung-ngoai', 'vi-du-lenh-thua']),
 ]
-
 
 def main():
     import lessons_more as more
     import lessons_practice as practice
+    import lessons_extra as extra
     built = [
         lesson_structure(), lesson_mtf(), lesson_ema(), lesson_sr(), lesson_rt(),
         lesson_engulf(), lesson_pin(), lesson_three(), lesson_risk(),
@@ -877,6 +881,9 @@ def main():
         more.lesson_psychology(), more.lesson_plan(),
         practice.lesson_broker_safety(), practice.lesson_mt5(), practice.lesson_lot_size(),
         practice.lesson_practice(), practice.lesson_app(), practice.lesson_trade_management(),
+        extra.lesson_why_gold(), extra.lesson_overnight(), extra.lesson_fib(), extra.lesson_stop_hunt(),
+        extra.lesson_head_shoulders(), extra.lesson_flag(), extra.lesson_full_body(), extra.lesson_nosd(),
+        extra.lesson_expectancy(), extra.case_buy(), extra.case_sell(), extra.case_skip(), extra.case_loss(),
     ]
     by_id = {lesson['id']: lesson for lesson in built}
     lessons = []
