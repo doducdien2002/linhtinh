@@ -6,7 +6,7 @@
 (function () {
   'use strict';
 
-  const STORAGE_KEY = 'craziiTrendSettings.v3';
+  const STORAGE_KEY = 'craziiTrendSettings.v4';
   const DEFAULTS = {
     enabled: true,
     pivotLength: 5,
@@ -16,7 +16,7 @@
     showTable: true,
     tableStyle: 'auto',
     tablePos: 'tr',
-    showFlips: true,
+    showFlips: false,
     showBreak: true,
     colorUp: '#089981',
     colorDown: '#f23645',
