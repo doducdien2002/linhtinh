@@ -2113,6 +2113,19 @@ async function scanForNewSignal() {
 
     const entry = Number.isFinite(Number(marker.entry)) ? Number(marker.entry) : closed.at(-1).close;
     const trade = signalTradeLevels(entry, isBuy);
+    // A signal that already ran (price reached SL or TP1 since the signal
+    // candle closed) is not sent: it is too late to enter.
+    const after = candles.filter((candle) => candle.time > marker.time);
+    const live = tradingViewStreams.get(tradingViewSymbol(SIGNAL_SCAN_SYMBOL))?.lastPrice;
+    const highs = after.map((candle) => candle.high).concat(Number.isFinite(live) ? [live] : []);
+    const lows = after.map((candle) => candle.low).concat(Number.isFinite(live) ? [live] : []);
+    const reachedTp = highs.length && (isBuy ? Math.max(...highs) >= trade.tp1 : Math.min(...lows) <= trade.tp1);
+    const reachedSl = lows.length && (isBuy ? Math.min(...lows) <= trade.sl : Math.max(...highs) >= trade.sl);
+    if (!testMode && (reachedTp || reachedSl)) {
+      await broadcastRef.set({ id: broadcastId, side, entry, skipped: reachedTp ? 'tp' : 'sl', createdAt: nowIso() });
+      console.log(`Signal ${broadcastId}: not sent, price already reached ${reachedTp ? 'TP1' : 'SL'}.`);
+      return;
+    }
     const notification = {
       title: `${isBuy ? '🟢' : '🔴'} ${side} ${SIGNAL_SCAN_SYMBOL} · M5`,
       body: [
