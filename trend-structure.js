@@ -14,9 +14,11 @@
     adxWeak: 20,
     showCard: true,
     showTable: true,
+    tableCollapsed: false,
     tableStyle: 'auto',
     tablePos: 'tr',
-    showFlips: false,
+    showAllFlips: true,
+    showChartFlip: true,
     showBreak: true,
     colorUp: '#089981',
     colorDown: '#f23645',
@@ -36,7 +38,8 @@
   }
 
   let settings = load();
-  let cardClosed = false;
+  // On a phone the analysis card starts closed so it does not cover the chart.
+  let cardClosed = window.matchMedia("(max-width: 620px)").matches;
   const listeners = new Set();
 
   function emit(needsRecompute) {
@@ -94,16 +97,22 @@
     const compact =
       settings.tableStyle === 'compact' || (settings.tableStyle === 'auto' && window.matchMedia('(max-width: 520px)').matches);
     const rows = data.rows;
+    if (settings.tableCollapsed) {
+      return `<button type="button" class="tr-expand" title="Hiện bảng xu hướng"><b style="color:${color(data.big)}">${arrow(
+        data.big,
+      )}</b> Xu hướng ▾</button>`;
+    }
+    const hideButton = '<button type="button" class="tr-hide" title="Ẩn bảng xu hướng" aria-label="Ẩn bảng xu hướng">✕</button>';
     if (compact) {
       return `<div class="tr-compact">${rows
         .map((r) => `<span style="color:${color(r.trend)}">${tfName(r.tf)} ${arrow(r.trend)}</span>`)
-        .join('')}</div>`;
+        .join('')}${hideButton}</div>`;
     }
     const big = data.big;
     const bigLabel = data.bigFrames.map(tfName).join(' + ');
     const chart = data.chart;
     return `
-      <div class="tr-cap">XU HƯỚNG LỚN (${esc(bigLabel)})</div>
+      <div class="tr-cap">XU HƯỚNG LỚN (${esc(bigLabel)})${hideButton}</div>
       <div class="tr-big" style="color:${color(big)}">${arrow(big)} ${word(big)}</div>
       <div class="tr-sub">${esc(subtitle(data))}</div>
       <div class="tr-line"><span>Khung ${tfName(data.tf)}:</span><b style="color:${color(chart.trend)}">${word(chart.trend)}${
@@ -179,6 +188,13 @@
       node.addEventListener('pointerdown', (event) => event.stopPropagation());
       host?.appendChild(node);
     }
+    table.addEventListener('click', (event) => {
+      const toggle = event.target.closest('.tr-hide, .tr-expand');
+      if (!toggle) return;
+      settings = { ...settings, tableCollapsed: toggle.classList.contains('tr-hide') };
+      emit(false);
+      renderDom();
+    });
     chip.addEventListener('click', () => {
       cardClosed = !cardClosed;
       renderDom();
@@ -195,6 +211,7 @@
       const mobileHidden = settings.tableStyle === 'hideMobile' && window.matchMedia('(max-width: 760px)').matches;
       table.classList.toggle('hidden', !on || !settings.showTable || mobileHidden);
       table.dataset.pos = settings.tablePos;
+      table.classList.toggle('tr-collapsed', Boolean(settings.tableCollapsed));
       chip.classList.toggle('hidden', !on || !settings.showCard);
       card.classList.toggle('hidden', !on || !settings.showCard || cardClosed);
       chip.textContent = cardClosed ? 'Nhận định ▾' : 'Nhận định ▴';
@@ -259,34 +276,82 @@
       return { l: t.left - c.left, r: t.right - c.left, t: t.top - c.top, b: t.bottom - c.top };
     }
 
-    function drawFlips(ctx, mediaSize) {
-      const pinnedTop = [];
-      const pinnedBottom = [];
-      for (const group of data.flips || []) {
-        const names = group.tfs.slice().sort((a, b) => ['4h', '1h', '15m', '30m', '5m', '1m'].indexOf(a) - ['4h', '1h', '15m', '30m', '5m', '1m'].indexOf(b));
-        const c = group.side === 'below' ? settings.colorUp : settings.colorDown;
-        const text = `${names.map(tfName).join(' · ')} đảo chiều nếu đóng ${group.side === 'below' ? 'dưới' : 'trên'} ${price(group.price, formatPrice)}`;
+    const FRAME_ORDER = ['4h', '1h', '15m', '30m', '5m', '1m'];
+
+    function levelText(group) {
+      const names = group.tfs.slice().sort((a, b) => FRAME_ORDER.indexOf(a) - FRAME_ORDER.indexOf(b));
+      return `${names.map(tfName).join(' · ')} đảo chiều nếu đóng ${group.side === 'below' ? 'dưới' : 'trên'} ${price(group.price, formatPrice)}`;
+    }
+
+    // One reversal level: a dashed line from the swing it comes from to the
+    // right edge, tagged at the right ("M15 · M5 đảo chiều nếu đóng dưới …").
+    // Returns false when the level is off screen so the caller can list it.
+    function drawLevel(ctx, mediaSize, group) {
+      const y = series.priceToCoordinate(group.price);
+      if (y === null || y < 8 || y > mediaSize.height - 8) return false;
+      const below = group.side === 'below';
+      const c = below ? settings.colorUp : settings.colorDown;
+      const startX = group.time != null ? timeToX(group.time) : null;
+      const x0 = startX === null ? 0 : Math.min(Math.max(0, startX), mediaSize.width);
+      const lineY = Math.round(y) + 0.5;
+      ctx.strokeStyle = c;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x0, lineY);
+      ctx.lineTo(mediaSize.width, lineY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const text = levelText(group);
+      ctx.font = '600 11px Inter, Arial, sans-serif';
+      const w = ctx.measureText(text).width + 10;
+      const box = tableBox();
+      const right = box && box.r > mediaSize.width * 0.5 && y > box.t - 12 && y < box.b + 12 ? box.l - 6 : mediaSize.width - 6;
+      const left = right - w;
+      ctx.fillStyle = below ? 'rgba(8, 153, 129, 0.22)' : 'rgba(242, 54, 69, 0.22)';
+      roundRect(ctx, left, lineY - 8, w, 16, 3);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(19, 23, 34, 0.55)';
+      roundRect(ctx, left, lineY - 8, w, 16, 3);
+      ctx.fill();
+      ctx.strokeStyle = c;
+      ctx.lineWidth = 1;
+      roundRect(ctx, left, lineY - 8, w, 16, 3);
+      ctx.stroke();
+      ctx.fillStyle = below ? '#7ee2cf' : '#ff9aa2';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, left + 5, lineY + 0.5);
+      return true;
+    }
+
+    // Levels that are off screen: a short list at the bottom centre, ▼ for a
+    // level below the chart, ▲ above (like Nosd).
+    function drawOffscreenList(ctx, mediaSize, groups) {
+      if (!groups.length) return;
+      ctx.font = '600 10px Inter, Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const lineHeight = 13;
+      const top = mediaSize.height - 14 - (groups.length - 1) * lineHeight;
+      groups.forEach((group, i) => {
         const y = series.priceToCoordinate(group.price);
-        if (y === null || y < 10 || y > mediaSize.height - 10) {
-          const above = y === null ? group.side === 'above' : y < 10;
-          (above ? pinnedTop : pinnedBottom).push({ text: `${above ? '▲' : '▼'} ${text}`, c });
-          continue;
-        }
-        ctx.strokeStyle = c;
-        ctx.lineWidth = 1;
-        ctx.setLineDash([5, 4]);
-        ctx.beginPath();
-        ctx.moveTo(0, Math.round(y) + 0.5);
-        ctx.lineTo(mediaSize.width, Math.round(y) + 0.5);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        // Keep the tag out from under the trend table.
-        const box = tableBox();
-        const right = box && box.r > mediaSize.width * 0.5 && y > box.t - 12 && y < box.b + 12 ? box.l - 6 : mediaSize.width - 6;
-        tag(ctx, text, right, y, c, 'right');
+        const above = y === null ? group.side === 'above' : y < 8;
+        ctx.fillStyle = group.side === 'below' ? settings.colorUp : settings.colorDown;
+        ctx.fillText(`${above ? '▲' : '▼'} ${levelText(group)}`, mediaSize.width / 2, top + i * lineHeight);
+      });
+    }
+
+    function drawFlips(ctx, mediaSize, groups) {
+      const smallest = (group) => Math.min(...group.tfs.map((tf) => FRAME_ORDER.length - FRAME_ORDER.indexOf(tf)));
+      const offscreen = [];
+      for (const group of groups) {
+        if (!group || !Number.isFinite(group.price)) continue;
+        if (!drawLevel(ctx, mediaSize, group)) offscreen.push(group);
       }
-      pinnedTop.forEach((p, i) => tag(ctx, p.text, mediaSize.width / 2, 46 + i * 22, p.c, 'center'));
-      pinnedBottom.forEach((p, i) => tag(ctx, p.text, mediaSize.width / 2, mediaSize.height - 14 - i * 22, p.c, 'center'));
+      offscreen.sort((a, b) => smallest(a) - smallest(b));
+      drawOffscreenList(ctx, mediaSize, offscreen);
     }
 
     function drawBreak(ctx, mediaSize) {
@@ -344,7 +409,8 @@
           if (!settings.enabled || !data) return;
           target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
             ctx.save();
-            if (settings.showFlips) drawFlips(ctx, mediaSize);
+            if (settings.showAllFlips) drawFlips(ctx, mediaSize, data.flips || []);
+            else if (settings.showChartFlip && data.chart?.flip) drawFlips(ctx, mediaSize, [{ ...data.chart.flip, tfs: [data.tf] }]);
             if (settings.showBreak) drawBreak(ctx, mediaSize);
             ctx.restore();
           });
@@ -428,7 +494,8 @@
         <label class="rt-row"><span>Vị trí bảng</span><select data-tr="tablePos">
           <option value="tr">Góc phải trên</option><option value="tl">Góc trái trên</option>
           <option value="br">Góc phải dưới</option><option value="bl">Góc trái dưới</option></select></label>
-        <label class="rt-row rt-check"><input type="checkbox" data-tr="showFlips"><span>Vẽ mốc đảo chiều xu hướng của từng khung (H4 · H1 · M15)</span></label>
+        <label class="rt-row rt-check"><input type="checkbox" data-tr="showAllFlips"><span>Vẽ mức đảo chiều của tất cả khung (H4 · H1 · M15 · khung đang xem), gộp khung cùng mức</span></label>
+        <label class="rt-row rt-check"><input type="checkbox" data-tr="showChartFlip"><span>Khi tắt ô trên: chỉ vẽ mức đảo chiều của khung đang xem</span></label>
         <label class="rt-row rt-check"><input type="checkbox" data-tr="showBreak"><span>Vẽ mốc khung đang xem đã phá để đổi xu hướng</span></label>
         <div class="rt-row"><span>Màu tăng · giảm · chưa rõ</span><span class="rt-colors">
           <input type="color" data-tr="colorUp" aria-label="Màu tăng"><input type="color" data-tr="colorDown" aria-label="Màu giảm"><input type="color" data-tr="colorSide" aria-label="Màu chưa rõ"></span></div>

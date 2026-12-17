@@ -144,19 +144,22 @@
               const height = Math.max(1, Math.abs(y2 - y1));
               const color = expired ? settings.colorExpired : zone.side === 'sell' ? settings.colorSell : settings.colorBuy;
 
-              ctx.fillStyle = withAlpha(color, expired ? fill * 0.6 : fill);
+              // Like Nosd: an expired zone is only a faint shade (no border) so
+              // old zones do not clutter the chart; a live zone is a filled box
+              // with a thin border on every side.
+              if (expired) {
+                ctx.fillStyle = withAlpha(color, fill * 0.45);
+                ctx.fillRect(left, top, right - left, height);
+                continue;
+              }
+              ctx.fillStyle = withAlpha(color, fill * 1.5);
               ctx.fillRect(left, top, right - left, height);
-              ctx.strokeStyle = withAlpha(color, expired ? 0.25 : 0.65);
+              ctx.strokeStyle = withAlpha(color, 0.55);
               ctx.lineWidth = 1;
-              ctx.beginPath();
-              ctx.moveTo(left, Math.round(top) + 0.5);
-              ctx.lineTo(right, Math.round(top) + 0.5);
-              ctx.moveTo(left, Math.round(top + height) - 0.5);
-              ctx.lineTo(right, Math.round(top + height) - 0.5);
-              ctx.stroke();
+              ctx.strokeRect(Math.round(left) + 0.5, Math.round(top) + 0.5, Math.max(1, Math.round(right - left) - 1), Math.max(1, Math.round(height) - 1));
 
-              if (settings.showText && !expired && height >= 10) {
-                ctx.fillStyle = color;
+              if (settings.showText && height >= 10) {
+                ctx.fillStyle = withAlpha(color, 0.85);
                 ctx.fillText(zone.side === 'sell' ? 'RT SELL' : 'RT BUY', right - 10, top + height / 2);
               }
             }
