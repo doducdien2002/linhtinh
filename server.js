@@ -1374,6 +1374,21 @@ function normalizeIndicatorCandles(input) {
   });
 }
 
+// Optional real H4 / H1 / M15 candles for the trend indicator.
+function normalizeTrendFrames(input) {
+  const frames = {};
+  if (!input || typeof input !== 'object') return frames;
+  for (const name of ['4h', '1h', '15m']) {
+    if (!Array.isArray(input[name]) || !input[name].length) continue;
+    try {
+      frames[name] = normalizeIndicatorCandles(input[name].slice(-600));
+    } catch (error) {
+      // Bad frame: fall back to candles built from the chart's own.
+    }
+  }
+  return frames;
+}
+
 async function handleIndicatorCompute(req, res) {
   if (req.method !== 'POST') {
     sendJson(res, 405, { ok: false, error: 'Method not allowed' });
@@ -1397,6 +1412,7 @@ async function handleIndicatorCompute(req, res) {
       hideDiamondSignals: payload.hideDiamondSignals === true,
       rt: payload.rt && typeof payload.rt === 'object' ? payload.rt : {},
       trend: payload.trend && typeof payload.trend === 'object' ? payload.trend : {},
+      trendFrames: normalizeTrendFrames(payload.trendFrames),
       interval,
     });
     sendJson(res, 200, { ok: true, levels, indicators });

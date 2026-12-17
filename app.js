@@ -210,6 +210,9 @@ let suppressNextSignalSend = false;
 let drawingTools = null;
 let rtLayer = null;
 let trendLayer = null;
+let trendFrames = {};
+let trendFramesKey = '';
+let trendFramesTimer = null;
 let authHeartbeatTimer = null;
 let authState = {
   sessionId: window.localStorage.getItem('craziiSessionId') || '',
@@ -1234,6 +1237,7 @@ async function fetchServerIndicators(candles, dailyCandles) {
       hideDiamondSignals,
       rt: window.CraziiRt ? window.CraziiRt.serverOptions() : undefined,
       trend: window.CraziiTrend ? window.CraziiTrend.serverOptions() : undefined,
+      trendFrames,
     }),
   });
   const data = await response.json().catch(() => ({}));
@@ -1461,7 +1465,7 @@ function initChart() {
     rtLayer = window.CraziiRt.createLayer({ chart, series: candleSeries });
   }
   if (window.CraziiTrend) {
-    trendLayer = window.CraziiTrend.createLayer({ chart, series: candleSeries, formatPrice });
+    trendLayer = window.CraziiTrend.createLayer({ chart, series: candleSeries, formatPrice, host: el.chartFrame });
   }
 
   ksiSeries = chart.addSeries(LightweightCharts.HistogramSeries, {
@@ -2804,6 +2808,7 @@ async function loadChart() {
 
     initChart();
     renderComputed(currentCandles, currentDailyCandles, true);
+    loadTrendFrames(activeSource, symbol, interval, activeToken);
     startLiveStream(activeSource, symbol, interval, limit, activeToken);
 
     refreshTimer = window.setInterval(async () => {
@@ -2823,6 +2828,29 @@ async function loadChart() {
   } finally {
     el.reload.disabled = false;
   }
+}
+
+// Real H4 / H1 / M15 candles for the trend indicator (refreshed every 5 min).
+// Without them the server builds those frames from the chart's own candles.
+async function loadTrendFrames(source, symbol, interval, token) {
+  const key = `${source}|${symbol}|${interval}`;
+  if (key !== trendFramesKey) trendFrames = {};
+  trendFramesKey = key;
+  window.clearTimeout(trendFramesTimer);
+  if (window.CraziiTrend?.settings.enabled !== false) {
+    const frames = ['4h', '1h', '15m'].filter((name) => name !== interval);
+    const results = await Promise.allSettled(frames.map((name) => fetchMarketCandles(source, symbol, name, 300, token)));
+    if (key !== trendFramesKey) return;
+    const next = {};
+    results.forEach((result, i) => {
+      if (result.status === 'fulfilled' && Array.isArray(result.value) && result.value.length) {
+        next[frames[i]] = result.value.slice(-300).map(({ time, open, high, low, close }) => ({ time, open, high, low, close }));
+      }
+    });
+    trendFrames = next;
+    if (currentCandles?.length) renderComputed(currentCandles, currentDailyCandles);
+  }
+  trendFramesTimer = window.setTimeout(() => loadTrendFrames(source, symbol, interval, token), 5 * 60 * 1000);
 }
 
 function syncTimeframeButtons() {

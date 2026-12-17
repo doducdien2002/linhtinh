@@ -1563,7 +1563,7 @@ function computeIndicators(candles, levels, options = {}) {
 
   const rtZones = options.rt && options.rt.enabled === false ? [] : computeRtZones(candles, options.rt);
 
-  const trend = computeTrendStructure(candles, options.interval, options.trend);
+  const trend = computeTrendStructure(candles, options.interval, options.trend, options.trendFrames);
   return { ksi, bullishness, markers, trendPhases, diamondLine, rtZones, trend };
 }
 
@@ -1762,22 +1762,16 @@ function computeRtZones(candles, rawOptions) {
   return result;
 }
 
-// ---- Trend structure (break of swing high / low, multi timeframe) ----------
+// ---- Trend: H4 · H1 · M15 + the chart's timeframe ---------------------------
+// Direction comes from market structure (breaks of confirmed swing highs /
+// lows), cross-checked with EMA 34/89; ADX says whether the move is strong.
 const TREND_TF_SECONDS = { '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400, '1d': 86400 };
-const TREND_HIGHER_TF = {
-  '1m': ['5m', '15m'],
-  '5m': ['15m', '1h'],
-  '15m': ['1h', '4h'],
-  '30m': ['1h', '4h'],
-  '1h': ['4h', '1d'],
-  '4h': ['1d'],
-  '1d': [],
-};
+const TREND_FRAMES = ['4h', '1h', '15m'];
 const TREND_DEFAULTS = {
   enabled: true,
-  pivotLength: 3,
-  showContinuation: true,
-  maxEvents: 6,
+  pivotLength: 5,
+  adxLength: 14,
+  adxWeak: 20,
 };
 
 function normalizeTrendOptions(input) {
@@ -1789,8 +1783,8 @@ function normalizeTrendOptions(input) {
   return {
     enabled: raw.enabled !== false,
     pivotLength: int('pivotLength', 1, 20),
-    showContinuation: raw.showContinuation === undefined ? TREND_DEFAULTS.showContinuation : raw.showContinuation === true,
-    maxEvents: int('maxEvents', 1, 50),
+    adxLength: int('adxLength', 2, 100),
+    adxWeak: int('adxWeak', 1, 100),
   };
 }
 
@@ -1810,15 +1804,92 @@ function aggregateCandles(candles, seconds) {
   return out;
 }
 
-// Walks the candles once. A swing high/low is confirmed `length` bars after it
-// forms; a close beyond the latest unbroken one is a break. trend[i] is the
-// trend after candle i closes: 1 up, -1 down, 0 not known yet.
+// Real higher-timeframe candles when the client sent them, brought up to date
+// with the chart's newest candles; otherwise built from the chart's candles.
+function trendFrameCandles(name, chartCandles, provided) {
+  const seconds = TREND_TF_SECONDS[name];
+  const built = aggregateCandles(chartCandles, seconds);
+  if (!Array.isArray(provided) || provided.length < 10) return built;
+  const frame = provided.map((c) => ({ ...c }));
+  const lastTime = frame[frame.length - 1].time;
+  for (const bar of built) {
+    if (bar.time < lastTime) continue;
+    if (bar.time === lastTime) {
+      const last = frame[frame.length - 1];
+      last.high = Math.max(last.high, bar.high);
+      last.low = Math.min(last.low, bar.low);
+      last.close = bar.close;
+    } else frame.push(bar);
+  }
+  return frame;
+}
+
+function emaSeries(values, length) {
+  const k = 2 / (length + 1);
+  const out = [];
+  let prev = null;
+  for (const value of values) {
+    prev = prev === null ? value : value * k + prev * (1 - k);
+    out.push(prev);
+  }
+  return out;
+}
+
+function adxLast(candles, length) {
+  if (candles.length < length * 2 + 1) return null;
+  let tr = 0;
+  let plus = 0;
+  let minus = 0;
+  let adx = null;
+  const dxs = [];
+  for (let i = 1; i < candles.length; i += 1) {
+    const c = candles[i];
+    const p = candles[i - 1];
+    const up = c.high - p.high;
+    const down = p.low - c.low;
+    const pdm = up > down && up > 0 ? up : 0;
+    const mdm = down > up && down > 0 ? down : 0;
+    const t = Math.max(c.high - c.low, Math.abs(c.high - p.close), Math.abs(c.low - p.close));
+    if (i <= length) {
+      tr += t;
+      plus += pdm;
+      minus += mdm;
+      if (i < length) continue;
+    } else {
+      tr = tr - tr / length + t;
+      plus = plus - plus / length + pdm;
+      minus = minus - minus / length + mdm;
+    }
+    const pdi = tr ? (100 * plus) / tr : 0;
+    const mdi = tr ? (100 * minus) / tr : 0;
+    const dx = pdi + mdi ? (100 * Math.abs(pdi - mdi)) / (pdi + mdi) : 0;
+    if (adx === null) {
+      dxs.push(dx);
+      if (dxs.length === length) adx = dxs.reduce((a, b) => a + b, 0) / length;
+    } else adx = (adx * (length - 1) + dx) / length;
+  }
+  return adx;
+}
+
+// One pass over the candles. A swing high/low is confirmed `length` bars after
+// it forms. A close over the latest unbroken swing high is a break up; the
+// trend then only turns down on a close under the low that leg started from
+// of the last up leg (the "protected" low, moved up on every new break up),
+// not on every pullback low. Same for downtrends.
 function swingStructure(candles, length) {
   const trend = new Array(candles.length).fill(0);
   const events = [];
   let lastHigh = null;
   let lastLow = null;
   let state = 0;
+  let guard = null; // { price, index }: close beyond it flips the trend
+  const extreme = (from, to, pick) => {
+    let best = from;
+    for (let k = from + 1; k <= to; k += 1) {
+      if (pick === 'low' ? candles[k].low < candles[best].low : candles[k].high > candles[best].high) best = k;
+    }
+    return { index: best, price: pick === 'low' ? candles[best].low : candles[best].high };
+  };
   for (let j = 0; j < candles.length; j += 1) {
     const p = j - length;
     if (p >= length) {
@@ -1833,21 +1904,59 @@ function swingStructure(candles, length) {
       if (isLow) lastLow = { index: p, price: candles[p].low, broken: false };
     }
     const close = candles[j].close;
-    if (lastHigh && !lastHigh.broken && close > lastHigh.price) {
+    if (state === 1 && guard && close < guard.price) {
+      events.push({ index: j, dir: -1, change: true, level: guard.price, pivotIndex: guard.index });
+      guard = extreme(guard.index, j, 'high');
+      state = -1;
+      if (lastLow && lastLow.price >= close) lastLow.broken = true;
+    } else if (state === -1 && guard && close > guard.price) {
+      events.push({ index: j, dir: 1, change: true, level: guard.price, pivotIndex: guard.index });
+      guard = extreme(guard.index, j, 'low');
+      state = 1;
+      if (lastHigh && lastHigh.price <= close) lastHigh.broken = true;
+    } else if (state !== -1 && lastHigh && !lastHigh.broken && close > lastHigh.price) {
       lastHigh.broken = true;
       events.push({ index: j, dir: 1, change: state !== 1, level: lastHigh.price, pivotIndex: lastHigh.index });
+      guard = extreme(lastHigh.index, j, 'low');
       state = 1;
-    } else if (lastLow && !lastLow.broken && close < lastLow.price) {
+    } else if (state !== 1 && lastLow && !lastLow.broken && close < lastLow.price) {
       lastLow.broken = true;
       events.push({ index: j, dir: -1, change: state !== -1, level: lastLow.price, pivotIndex: lastLow.index });
+      guard = extreme(lastLow.index, j, 'high');
       state = -1;
     }
     trend[j] = state;
   }
-  return { trend, events };
+  return { trend, events, guard, state };
 }
 
-// Trend of the higher timeframe as of `time`, using only its closed bars.
+function analyseFrame(tf, candles, opts) {
+  const structure = swingStructure(candles, opts.pivotLength);
+  const closes = candles.map((c) => c.close);
+  const ema34 = emaSeries(closes, 34).at(-1);
+  const ema89 = emaSeries(closes, 89).at(-1);
+  const close = closes.at(-1);
+  const emaDir = close > ema34 && ema34 > ema89 ? 1 : close < ema34 && ema34 < ema89 ? -1 : 0;
+  let dir = structure.state;
+  if (dir === 0) dir = emaDir;
+  const adx = adxLast(candles, opts.adxLength);
+  const weak = dir !== 0 && ((adx !== null && adx < opts.adxWeak) || (emaDir !== 0 && emaDir !== dir));
+  // Price that flips this frame: a close under the last swing low (uptrend)
+  // or over the last swing high (downtrend).
+  const flip = structure.state !== 0 && structure.guard
+    ? { side: structure.state === 1 ? 'below' : 'above', price: structure.guard.price }
+    : null;
+  return {
+    tf,
+    trend: dir > 0 ? 'up' : dir < 0 ? 'down' : 'side',
+    weak,
+    adx: adx === null ? null : Math.round(adx * 10) / 10,
+    flip,
+    structure,
+    candles,
+  };
+}
+
 function trendAt(frame, time) {
   let lo = 0;
   let hi = frame.candles.length - 1;
@@ -1859,48 +1968,66 @@ function trendAt(frame, time) {
       lo = mid + 1;
     } else hi = mid - 1;
   }
-  return found > 0 ? frame.structure.trend[found - 1] : 0;
+  const value = found > 0 ? frame.structure.trend[found - 1] : 0;
+  return value > 0 ? 'up' : value < 0 ? 'down' : 'side';
 }
 
-function computeTrendStructure(candles, interval = '5m', rawOptions) {
+function computeTrendStructure(candles, interval = '5m', rawOptions, providedFrames) {
   const opts = normalizeTrendOptions(rawOptions);
-  if (!opts.enabled || !Array.isArray(candles) || candles.length < opts.pivotLength * 2 + 2) {
-    return { events: [], current: [] };
-  }
+  if (!opts.enabled || !Array.isArray(candles) || candles.length < opts.pivotLength * 2 + 2) return null;
   const tf = TREND_TF_SECONDS[interval] ? interval : '5m';
-  const main = swingStructure(candles, opts.pivotLength);
-  const higher = (TREND_HIGHER_TF[tf] || []).map((name) => {
-    const frameCandles = aggregateCandles(candles, TREND_TF_SECONDS[name]);
-    return { name, candles: frameCandles, structure: swingStructure(frameCandles, opts.pivotLength) };
-  });
+  const given = providedFrames && typeof providedFrames === 'object' ? providedFrames : {};
+  const names = TREND_FRAMES.filter((name) => TREND_TF_SECONDS[name] >= TREND_TF_SECONDS[tf]);
+  const frames = names.map((name) =>
+    analyseFrame(name, name === tf ? candles : trendFrameCandles(name, candles, given[name]), opts),
+  );
+  const chartFrame = frames.find((f) => f.tf === tf) || analyseFrame(tf, candles, opts);
+  const byTf = Object.fromEntries([...frames, chartFrame].map((f) => [f.tf, f]));
 
-  const events = main.events
-    .filter((event) => opts.showContinuation || event.change)
-    .slice(-opts.maxEvents)
-    .map((event) => {
-      const time = candles[event.index].time;
-      return {
-        dir: event.dir > 0 ? 'up' : 'down',
-        change: event.change,
-        level: event.level,
-        pivotTime: candles[event.pivotIndex].time,
-        time,
-        higher: higher.map((frame) => ({ tf: frame.name, trend: trendAt(frame, time) })),
-      };
-    });
+  // The big picture is H4 + H1 (or the two highest frames available).
+  const bigNames = ['4h', '1h'].filter((n) => byTf[n]);
+  const bigTrends = bigNames.map((n) => byTf[n].trend);
+  const big = bigTrends.length && bigTrends.every((t) => t === bigTrends[0]) ? bigTrends[0] : 'side';
 
-  const label = (value) => (value > 0 ? 'up' : value < 0 ? 'down' : 'none');
-  const current = [
-    { tf, trend: label(main.trend[main.trend.length - 1]) },
-    ...higher.map((frame) => ({ tf: frame.name, trend: label(frame.structure.trend[frame.structure.trend.length - 1]) })),
-  ];
+  // Frames the chart's timeframe is compared with: the next two above it.
+  const compareNames = TREND_FRAMES.slice().reverse().filter((n) => TREND_TF_SECONDS[n] > TREND_TF_SECONDS[tf]).slice(0, 2);
+  const compare = compareNames.map((n) => ({ tf: n, trend: byTf[n].trend }));
+
+  // Latest break on the chart's timeframe that changed its trend.
+  const change = chartFrame.structure.events.filter((e) => e.change).at(-1);
+  const lastBreak = change
+    ? {
+        dir: change.dir > 0 ? 'up' : 'down',
+        level: change.level,
+        pivotTime: candles[change.pivotIndex].time,
+        time: candles[change.index].time,
+        higher: compareNames.map((n) => ({ tf: n, trend: trendAt(byTf[n], candles[change.index].time) })),
+      }
+    : null;
+
+  // Reversal levels, frames sharing a price grouped together.
+  const order = [...new Set([...TREND_FRAMES, tf])].filter((n) => byTf[n]);
+  const groups = [];
+  for (const name of order) {
+    const flip = byTf[name].flip;
+    if (!flip) continue;
+    const same = groups.find((g) => g.side === flip.side && Math.abs(g.price - flip.price) < 1e-6);
+    if (same) same.tfs.push(name);
+    else groups.push({ side: flip.side, price: flip.price, tfs: [name] });
+  }
+
+  const rows = order.map((name) => ({ tf: name, trend: byTf[name].trend, weak: byTf[name].weak, adx: byTf[name].adx }));
   return {
     tf,
-    events: events.map((event) => ({ ...event, higher: event.higher.map((h) => ({ tf: h.tf, trend: label(h.trend) })) })),
-    current,
+    big,
+    bigFrames: bigNames,
+    rows,
+    chart: { trend: chartFrame.trend, weak: chartFrame.weak, flip: chartFrame.flip },
+    compare,
+    flips: groups,
+    lastBreak,
   };
 }
-
 
 module.exports = { computeLevels, computeIndicators, computeRtZones, normalizeRtOptions, computeTrendStructure, formatPrice };
 

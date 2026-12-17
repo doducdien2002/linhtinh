@@ -1,21 +1,28 @@
-// CRAZII "Xu hướng": breaks of swing highs / lows with the higher timeframes'
-// direction. Computed on the server (indicator-engine.js, computeTrendStructure);
-// this file draws it and keeps the settings.
+// CRAZII "Xu hướng": up / down / sideways on H4 · H1 · M15 and the chart's
+// timeframe (structure + EMA 34/89 + ADX), computed on the server
+// (indicator-engine.js, computeTrendStructure). This file shows it: a trend
+// table, the price that would reverse each timeframe, the latest trend-change
+// break, and an "assessment" card; plus the on/off button and settings.
 (function () {
   'use strict';
 
-  const STORAGE_KEY = 'craziiTrendSettings.v2';
+  const STORAGE_KEY = 'craziiTrendSettings.v3';
   const DEFAULTS = {
     enabled: true,
-    pivotLength: 3,
-    showContinuation: false,
-    maxEvents: 1,
-    showLabel: true,
-    showBadge: false,
+    pivotLength: 5,
+    adxLength: 14,
+    adxWeak: 20,
+    showCard: true,
+    showTable: true,
+    tableStyle: 'auto',
+    tablePos: 'tr',
+    showFlips: true,
+    showBreak: true,
     colorUp: '#089981',
     colorDown: '#f23645',
+    colorSide: '#868ea0',
   };
-  const DISPLAY_ONLY = new Set(['showLabel', 'showBadge', 'colorUp', 'colorDown']);
+  const SERVER_KEYS = ['enabled', 'pivotLength', 'adxLength', 'adxWeak'];
   const TF_NAMES = { '1m': 'M1', '5m': 'M5', '15m': 'M15', '30m': 'M30', '1h': 'H1', '4h': 'H4', '1d': 'D1' };
   const tfName = (tf) => TF_NAMES[tf] || tf;
 
@@ -29,6 +36,7 @@
   }
 
   let settings = load();
+  let cardClosed = false;
   const listeners = new Set();
 
   function emit(needsRecompute) {
@@ -42,27 +50,158 @@
   }
 
   function serverOptions() {
-    const { showLabel, showBadge, colorUp, colorDown, ...rest } = settings;
-    return rest;
+    return Object.fromEntries(SERVER_KEYS.map((key) => [key, settings[key]]));
   }
 
-  function priceText(value, formatPrice) {
+  // ---- wording ---------------------------------------------------------------
+  const color = (trend) => (trend === 'up' ? settings.colorUp : trend === 'down' ? settings.colorDown : settings.colorSide);
+  const arrow = (trend) => (trend === 'up' ? '▲' : trend === 'down' ? '▼' : '◆');
+  const word = (trend) => (trend === 'up' ? 'TĂNG' : trend === 'down' ? 'GIẢM' : 'SIDEWAY');
+  const lower = (trend) => (trend === 'up' ? 'tăng' : trend === 'down' ? 'giảm' : 'đi ngang');
+  const esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+  function price(value, formatPrice) {
     return typeof formatPrice === 'function' ? formatPrice(value) : Number(value).toFixed(2);
   }
 
-  function eventLines(event, tf, formatPrice) {
-    const up = event.dir === 'up';
-    const what = `${tfName(tf)} ${event.change ? 'đã ' : ''}phá ${up ? 'đỉnh' : 'đáy'} ${priceText(event.level, formatPrice)}`;
-    const main = event.change ? `${what} → sang ${up ? 'tăng' : 'giảm'}` : `${what} · tiếp diễn ${up ? 'tăng' : 'giảm'}`;
-    const checks = (event.higher || [])
-      .filter((h) => h.trend !== 'none')
-      .map((h) => ({ ok: h.trend === event.dir, text: `${h.trend === event.dir ? '✓ thuận' : '⚠ ngược'} ${tfName(h.tf)}` }));
-    return { main, checks };
+  function relation(own, other) {
+    if (own === 'side' || other === 'side') return { ok: null, text: 'chưa rõ' };
+    return own === other ? { ok: true, text: 'thuận' } : { ok: false, text: 'ngược' };
+  }
+
+  function compareHtml(data, trend, compare) {
+    return compare
+      .map((c) => {
+        const rel = relation(trend, c.trend);
+        if (rel.ok === null) return `<span class="tr-muted">· ${tfName(c.tf)} chưa rõ</span>`;
+        return rel.ok
+          ? `<span class="tr-ok">✓ thuận ${tfName(c.tf)}</span>`
+          : `<span class="tr-warn">⚠ ngược ${tfName(c.tf)}</span>`;
+      })
+      .join(' ');
+  }
+
+  function subtitle(data) {
+    const m15 = data.rows.find((r) => r.tf === '15m');
+    if (!m15 || data.big === 'side') return data.big === 'side' ? 'H4 và H1 chưa cùng chiều' : '';
+    if (m15.trend === data.big) return 'M15 cùng chiều xu hướng lớn';
+    if (m15.trend === 'side') return 'M15 đang đi ngang';
+    return 'M15 đang hồi ngược';
+  }
+
+  // ---- DOM: table + assessment card -------------------------------------------
+  function tableHtml(data) {
+    const compact =
+      settings.tableStyle === 'compact' || (settings.tableStyle === 'auto' && window.matchMedia('(max-width: 520px)').matches);
+    const rows = data.rows;
+    if (compact) {
+      return `<div class="tr-compact">${rows
+        .map((r) => `<span style="color:${color(r.trend)}">${tfName(r.tf)} ${arrow(r.trend)}</span>`)
+        .join('')}</div>`;
+    }
+    const big = data.big;
+    const bigLabel = data.bigFrames.map(tfName).join(' + ');
+    const chart = data.chart;
+    return `
+      <div class="tr-cap">XU HƯỚNG LỚN (${esc(bigLabel)})</div>
+      <div class="tr-big" style="color:${color(big)}">${arrow(big)} ${word(big)}</div>
+      <div class="tr-sub">${esc(subtitle(data))}</div>
+      <div class="tr-line"><span>Khung ${tfName(data.tf)}:</span><b style="color:${color(chart.trend)}">${word(chart.trend)}${
+        chart.weak ? ' · lực yếu' : ''
+      } ${arrow(chart.trend)}</b></div>
+      <div class="tr-line tr-checks">${compareHtml(data, chart.trend, data.compare)}</div>
+      <div class="tr-rows">${rows
+        .map(
+          (r) => `<div class="tr-row${r.tf === data.tf ? ' tr-current' : ''}"><span>${tfName(r.tf)}</span><b style="color:${color(r.trend)}">${word(
+            r.trend,
+          )}${r.weak ? ' · yếu' : ''} ${arrow(r.trend)}</b></div>`,
+        )
+        .join('')}</div>`;
+  }
+
+  function cardHtml(data, formatPrice) {
+    const tf = tfName(data.tf);
+    const chart = data.chart;
+    const bias = chart.trend === 'up' ? 'Buy' : chart.trend === 'down' ? 'Sell' : 'đứng ngoài';
+    const strength = chart.weak ? 'lực yếu' : 'lực tốt';
+    const higher = data.compare
+      .map((c) => {
+        const rel = relation(chart.trend, c.trend);
+        return `<b>${tfName(c.tf)}</b> <span style="color:${color(c.trend)}">${arrow(c.trend)} ${lower(c.trend)}</span> (${rel.text})`;
+      })
+      .join(' · ');
+
+    const against = data.compare.filter((c) => relation(chart.trend, c.trend).ok === false);
+    const notes = [];
+    if (chart.trend === 'side') notes.push(`${tf} chưa có xu hướng rõ, dễ quét hai đầu.`);
+    else if (against.length) {
+      notes.push(
+        `Ngược <b>${against.map((c) => tfName(c.tf)).join(', ')}</b>, nhịp ${lower(chart.trend)} này có thể chỉ là hồi.`,
+      );
+    } else notes.push(`Các khung cùng chiều ${lower(chart.trend)}, ưu tiên đánh theo xu hướng.`);
+    if (chart.weak && chart.trend !== 'side') notes.push('ADX thấp: lực yếu, dễ đi ngang.');
+
+    let plan = '';
+    const flip = chart.flip;
+    if (flip) {
+      const level = `<b class="tr-level">${price(flip.price, formatPrice)}</b>`;
+      const close = flip.side === 'below' ? 'đóng dưới' : 'đóng trên';
+      const opposite = flip.side === 'below' ? 'Sell' : 'Buy';
+      const higherAgainst = against[against.length - 1];
+      plan = higherAgainst
+        ? `${tf} ${close} ${level} → canh <b style="color:${color(higherAgainst.trend)}">${opposite}</b> theo <b>${tfName(higherAgainst.tf)}</b>`
+        : `Giữ hướng <b style="color:${color(chart.trend)}">${bias}</b> khi giá chưa ${close} ${level}; ${close} thì đứng ngoài chờ xu hướng mới.`;
+    } else plan = 'Chờ giá phá đỉnh hoặc đáy gần nhất để xác định hướng.';
+
+    return `
+      <button type="button" class="tr-card-close" aria-label="Ẩn nhận định">✕</button>
+      <div class="tr-card-row"><span>XU HƯỚNG</span><div><b>${tf}</b> <span style="color:${color(chart.trend)}">${arrow(chart.trend)} ${
+        chart.trend === 'side' ? 'Đi ngang' : lower(chart.trend)[0].toUpperCase() + lower(chart.trend).slice(1)
+      }</span> · ${strength} · ưu tiên <b style="color:${color(chart.trend)}">${bias}</b></div></div>
+      <div class="tr-card-row"><span>KHUNG LỚN</span><div>${higher || '–'}</div></div>
+      <div class="tr-card-row"><span>LƯU Ý</span><div>${notes.join(' ')}</div></div>
+      <div class="tr-card-row"><span>KỊCH BẢN</span><div>${plan}</div></div>`;
   }
 
   // ---- chart layer --------------------------------------------------------
-  function createLayer({ chart, series, formatPrice }) {
-    let data = { events: [], current: [], tf: '5m' };
+  function createLayer({ chart, series, formatPrice, host }) {
+    let data = null;
+
+    const table = document.createElement('div');
+    table.className = 'tr-table hidden';
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'tr-chip hidden';
+    chip.textContent = 'Nhận định ▾';
+    const card = document.createElement('div');
+    card.className = 'tr-card hidden';
+    for (const node of [table, chip, card]) {
+      node.addEventListener('pointerdown', (event) => event.stopPropagation());
+      host?.appendChild(node);
+    }
+    chip.addEventListener('click', () => {
+      cardClosed = !cardClosed;
+      renderDom();
+    });
+    card.addEventListener('click', (event) => {
+      if (event.target.closest('.tr-card-close')) {
+        cardClosed = true;
+        renderDom();
+      }
+    });
+
+    function renderDom() {
+      const on = settings.enabled && data;
+      const mobileHidden = settings.tableStyle === 'hideMobile' && window.matchMedia('(max-width: 760px)').matches;
+      table.classList.toggle('hidden', !on || !settings.showTable || mobileHidden);
+      table.dataset.pos = settings.tablePos;
+      chip.classList.toggle('hidden', !on || !settings.showCard);
+      card.classList.toggle('hidden', !on || !settings.showCard || cardClosed);
+      chip.textContent = cardClosed ? 'Nhận định ▾' : 'Nhận định ▴';
+      if (!on) return;
+      if (settings.showTable) table.innerHTML = tableHtml(data);
+      if (settings.showCard && !cardClosed) card.innerHTML = cardHtml(data, formatPrice);
+    }
 
     function bars() {
       const list = typeof series.data === 'function' ? series.data() : [];
@@ -96,95 +235,117 @@
       ctx.closePath();
     }
 
-    function drawLabel(ctx, event, x, y, color, mediaSize) {
-      const { main, checks } = eventLines(event, data.tf, formatPrice);
+    function tag(ctx, text, x, y, c, align) {
+      ctx.font = '600 11px Inter, Arial, sans-serif';
+      const w = ctx.measureText(text).width + 12;
+      const left = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
+      ctx.fillStyle = 'rgba(19, 23, 34, 0.9)';
+      roundRect(ctx, left, y - 9, w, 18, 3);
+      ctx.fill();
+      ctx.strokeStyle = c;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = c;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, left + 6, y + 0.5);
+    }
+
+    // The table's box in the chart pane's coordinates, or null when hidden.
+    function tableBox() {
+      if (table.classList.contains('hidden') || typeof chart.chartElement !== 'function') return null;
+      const t = table.getBoundingClientRect();
+      const c = chart.chartElement().getBoundingClientRect();
+      return { l: t.left - c.left, r: t.right - c.left, t: t.top - c.top, b: t.bottom - c.top };
+    }
+
+    function drawFlips(ctx, mediaSize) {
+      const pinnedTop = [];
+      const pinnedBottom = [];
+      for (const group of data.flips || []) {
+        const names = group.tfs.slice().sort((a, b) => ['4h', '1h', '15m', '30m', '5m', '1m'].indexOf(a) - ['4h', '1h', '15m', '30m', '5m', '1m'].indexOf(b));
+        const c = group.side === 'below' ? settings.colorUp : settings.colorDown;
+        const text = `${names.map(tfName).join(' · ')} đảo chiều nếu đóng ${group.side === 'below' ? 'dưới' : 'trên'} ${price(group.price, formatPrice)}`;
+        const y = series.priceToCoordinate(group.price);
+        if (y === null || y < 10 || y > mediaSize.height - 10) {
+          const above = y === null ? group.side === 'above' : y < 10;
+          (above ? pinnedTop : pinnedBottom).push({ text: `${above ? '▲' : '▼'} ${text}`, c });
+          continue;
+        }
+        ctx.strokeStyle = c;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(0, Math.round(y) + 0.5);
+        ctx.lineTo(mediaSize.width, Math.round(y) + 0.5);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // Keep the tag out from under the trend table.
+        const box = tableBox();
+        const right = box && box.r > mediaSize.width * 0.5 && y > box.t - 12 && y < box.b + 12 ? box.l - 6 : mediaSize.width - 6;
+        tag(ctx, text, right, y, c, 'right');
+      }
+      pinnedTop.forEach((p, i) => tag(ctx, p.text, mediaSize.width / 2, 46 + i * 22, p.c, 'center'));
+      pinnedBottom.forEach((p, i) => tag(ctx, p.text, mediaSize.width / 2, mediaSize.height - 14 - i * 22, p.c, 'center'));
+    }
+
+    function drawBreak(ctx, mediaSize) {
+      const event = data.lastBreak;
+      if (!event) return;
+      const x1 = timeToX(event.pivotTime);
+      const x2 = timeToX(event.time);
+      const y = series.priceToCoordinate(event.level);
+      if (x1 === null || x2 === null || y === null) return;
+      if (Math.max(x1, x2) < 0 || Math.min(x1, x2) > mediaSize.width) return;
+      const up = event.dir === 'up';
+      const c = up ? settings.colorUp : settings.colorDown;
+      ctx.strokeStyle = c;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x1, Math.round(y) + 0.5);
+      ctx.lineTo(x2, Math.round(y) + 0.5);
+      ctx.stroke();
+
+      const main = `${tfName(data.tf)} đã phá ${up ? 'đỉnh' : 'đáy'} ${price(event.level, formatPrice)} → sang ${up ? 'tăng' : 'giảm'}`;
+      const checks = (event.higher || [])
+        .filter((h) => h.trend !== 'side')
+        .map((h) => ({ ok: h.trend === event.dir, text: `${h.trend === event.dir ? '✓ thuận' : '⚠ ngược'} ${tfName(h.tf)}` }));
       ctx.font = '600 12px Inter, Arial, sans-serif';
       const mainW = ctx.measureText(main).width;
       ctx.font = '600 11px Inter, Arial, sans-serif';
-      const gap = 12;
-      const checkWs = checks.map((c) => ctx.measureText(c.text).width);
-      const checksW = checkWs.reduce((a, b) => a + b, 0) + gap * Math.max(0, checks.length - 1);
-      const w = Math.max(mainW, checksW) + 18;
-      const h = checks.length ? 38 : 22;
-      const up = event.dir === 'up';
-      let left = Math.min(Math.max(4, x - w / 2), mediaSize.width - w - 4);
-      // Above the line for a break up, below for a break down; flip if it
-      // would leave the pane (or sit under the corner badge / watermark).
-      const above = y - h - 6;
-      const below = y + 6;
-      const minTop = 40;
-      let top = up ? (above >= minTop ? above : below) : (below + h <= mediaSize.height - 4 ? below : above);
-      top = Math.min(Math.max(minTop, top), mediaSize.height - h - 4);
-
-      ctx.fillStyle = 'rgba(19, 23, 34, 0.88)';
-      roundRect(ctx, left, top, w, h, 4);
-      ctx.fill();
-      ctx.textAlign = 'center';
+      const widths = checks.map((k) => ctx.measureText(k.text).width);
+      const checksW = widths.reduce((a, b) => a + b, 0) + 12 * Math.max(0, checks.length - 1);
+      const h = checks.length ? 34 : 18;
+      const x = Math.min(Math.max(4 + Math.max(mainW, checksW) / 2, (x1 + x2) / 2), mediaSize.width - 4 - Math.max(mainW, checksW) / 2);
+      let top = up ? y - h - 4 : y + 4;
+      if (top < 40) top = y + 4;
+      if (top + h > mediaSize.height - 4) top = y - h - 4;
       ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center';
       ctx.font = '600 12px Inter, Arial, sans-serif';
-      ctx.fillStyle = color;
-      ctx.fillText(main, left + w / 2, top + 11);
+      ctx.fillStyle = c;
+      ctx.fillText(main, x, top + 8);
       if (checks.length) {
         ctx.font = '600 11px Inter, Arial, sans-serif';
         ctx.textAlign = 'left';
-        let cx = left + (w - checksW) / 2;
-        checks.forEach((c, i) => {
-          ctx.fillStyle = c.ok ? '#c8e6c9' : '#f0b90b';
-          ctx.fillText(c.text, cx, top + 27);
-          cx += checkWs[i] + gap;
+        let cx = x - checksW / 2;
+        checks.forEach((k, i) => {
+          ctx.fillStyle = k.ok ? '#d1d4dc' : '#f0b90b';
+          ctx.fillText(k.text, cx, top + 25);
+          cx += widths[i] + 12;
         });
       }
-    }
-
-    function drawBadge(ctx) {
-      const parts = (data.current || []).map((c) => ({
-        text: `${tfName(c.tf)} ${c.trend === 'up' ? '▲' : c.trend === 'down' ? '▼' : '–'}`,
-        color: c.trend === 'up' ? settings.colorUp : c.trend === 'down' ? settings.colorDown : '#868ea0',
-      }));
-      if (!parts.length) return;
-      ctx.font = '700 11px Inter, Arial, sans-serif';
-      ctx.textBaseline = 'middle';
-      ctx.textAlign = 'left';
-      const widths = parts.map((p) => ctx.measureText(p.text).width);
-      const w = widths.reduce((a, b) => a + b, 0) + 10 * (parts.length - 1) + 16;
-      const x = 52;
-      const y = 8;
-      ctx.fillStyle = 'rgba(19, 23, 34, 0.8)';
-      roundRect(ctx, x, y, w, 22, 4);
-      ctx.fill();
-      let cx = x + 8;
-      parts.forEach((p, i) => {
-        ctx.fillStyle = p.color;
-        ctx.fillText(p.text, cx, y + 11);
-        cx += widths[i] + 10;
-      });
     }
 
     const view = {
       zOrder: () => 'top',
       renderer: () => ({
         draw(target) {
-          if (!settings.enabled) return;
+          if (!settings.enabled || !data) return;
           target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
             ctx.save();
-            // Like Nosd: only the latest break, with its label.
-            const events = (data.events || []).slice(-1);
-            events.forEach((event) => {
-              const x1 = timeToX(event.pivotTime);
-              const x2 = timeToX(event.time);
-              const y = series.priceToCoordinate(event.level);
-              if (x1 === null || x2 === null || y === null) return;
-              if (Math.max(x1, x2) < 0 || Math.min(x1, x2) > mediaSize.width) return;
-              const color = event.dir === 'up' ? settings.colorUp : settings.colorDown;
-              ctx.strokeStyle = color;
-              ctx.lineWidth = 1.5;
-              ctx.beginPath();
-              ctx.moveTo(x1, Math.round(y) + 0.5);
-              ctx.lineTo(x2, Math.round(y) + 0.5);
-              ctx.stroke();
-              if (settings.showLabel) drawLabel(ctx, event, (x1 + x2) / 2, y, color, mediaSize);
-            });
-            if (settings.showBadge) drawBadge(ctx);
+            if (settings.showFlips) drawFlips(ctx, mediaSize);
+            if (settings.showBreak) drawBreak(ctx, mediaSize);
             ctx.restore();
           });
         },
@@ -203,16 +364,23 @@
       paneViews: () => [view],
     };
     series.attachPrimitive(primitive);
-    const onSettings = () => requestUpdate();
+    const onSettings = () => {
+      renderDom();
+      requestUpdate();
+    };
     listeners.add(onSettings);
 
     return {
       setData(next) {
-        data = next && typeof next === 'object' ? next : { events: [], current: [] };
+        data = next && typeof next === 'object' && Array.isArray(next.rows) ? next : null;
+        renderDom();
         requestUpdate();
       },
       destroy() {
         listeners.delete(onSettings);
+        table.remove();
+        chip.remove();
+        card.remove();
         try {
           series.detachPrimitive(primitive);
         } catch (error) {
@@ -245,16 +413,25 @@
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-label', 'Cài đặt Xu hướng');
     panel.innerHTML = `
-      <div class="rt-head"><strong>Xu hướng – phá đỉnh / đáy</strong><button type="button" class="rt-close" aria-label="Đóng">✕</button></div>
+      <div class="rt-head"><strong>Xu hướng – tăng / giảm / sideway trên H4 · H1 · M15</strong><button type="button" class="rt-close" aria-label="Đóng">✕</button></div>
       <div class="rt-body">
-        <label class="rt-row rt-check rt-main"><input type="checkbox" data-tr="enabled"><span>Bật chỉ báo Xu hướng</span></label>
-        <label class="rt-row"><span>Số nến mỗi bên để xác nhận đỉnh / đáy</span><input type="number" min="1" max="20" data-tr="pivotLength"></label>
-        <label class="rt-row rt-check"><input type="checkbox" data-tr="showContinuation"><span>Tính cả lần phá tiếp diễn xu hướng (mặc định chỉ hiện lần phá làm đổi xu hướng)</span></label>
-        <label class="rt-row rt-check"><input type="checkbox" data-tr="showLabel"><span>Hiện nhãn thuận / ngược khung lớn</span></label>
-        <label class="rt-row rt-check"><input type="checkbox" data-tr="showBadge"><span>Hiện ô xu hướng các khung ở góc chart</span></label>
-        <div class="rt-row"><span>Màu tăng · giảm</span><span class="rt-colors">
-          <input type="color" data-tr="colorUp" aria-label="Màu tăng"><input type="color" data-tr="colorDown" aria-label="Màu giảm"></span></div>
-        <p class="tr-note">Khung lớn được dựng từ nến của khung đang xem: M5 so với M15 và H1, M15 so với H1 và H4… Muốn khung lớn chính xác hơn thì tải nhiều nến hơn.</p>
+        <p class="tr-note">Tính từ cấu trúc đỉnh / đáy, EMA 34/89 và ADX.</p>
+        <label class="rt-row rt-check rt-main"><input type="checkbox" data-tr="enabled"><span>Bật Xu hướng</span></label>
+        <label class="rt-row"><span>Cấu trúc: số nến mỗi bên xác nhận đỉnh / đáy</span><input type="number" min="1" max="20" data-tr="pivotLength"></label>
+        <label class="rt-row"><span>Chu kỳ ADX</span><input type="number" min="2" max="100" data-tr="adxLength"></label>
+        <label class="rt-row"><span>ADX dưới mức này thì ghi "lực yếu"</span><input type="number" min="1" max="100" data-tr="adxWeak"></label>
+        <label class="rt-row rt-check"><input type="checkbox" data-tr="showCard"><span>Thẻ nhận định ở giữa chart (bấm ✕ trên thẻ để ẩn nhanh, bấm "Nhận định ▾" để mở lại)</span></label>
+        <label class="rt-row rt-check"><input type="checkbox" data-tr="showTable"><span>Hiện bảng xu hướng</span></label>
+        <label class="rt-row"><span>Kiểu bảng</span><select data-tr="tableStyle">
+          <option value="auto">Tự động (điện thoại: thu gọn)</option><option value="full">Đầy đủ</option>
+          <option value="compact">Thu gọn một dòng</option><option value="hideMobile">Ẩn trên điện thoại</option></select></label>
+        <label class="rt-row"><span>Vị trí bảng</span><select data-tr="tablePos">
+          <option value="tr">Góc phải trên</option><option value="tl">Góc trái trên</option>
+          <option value="br">Góc phải dưới</option><option value="bl">Góc trái dưới</option></select></label>
+        <label class="rt-row rt-check"><input type="checkbox" data-tr="showFlips"><span>Vẽ mốc đảo chiều xu hướng của từng khung (H4 · H1 · M15)</span></label>
+        <label class="rt-row rt-check"><input type="checkbox" data-tr="showBreak"><span>Vẽ mốc khung đang xem đã phá để đổi xu hướng</span></label>
+        <div class="rt-row"><span>Màu tăng · giảm · chưa rõ</span><span class="rt-colors">
+          <input type="color" data-tr="colorUp" aria-label="Màu tăng"><input type="color" data-tr="colorDown" aria-label="Màu giảm"><input type="color" data-tr="colorSide" aria-label="Màu chưa rõ"></span></div>
       </div>
       <div class="rt-foot"><button type="button" class="rt-reset">Về mặc định</button><small>Thay đổi áp dụng ngay và được lưu trên máy này.</small></div>`;
     panel.addEventListener('change', (event) => {
@@ -269,11 +446,13 @@
         input.value = String(value);
       } else value = input.value;
       settings = { ...settings, [key]: value };
-      emit(!DISPLAY_ONLY.has(key));
+      if (key === 'showCard' && value) cardClosed = false;
+      emit(SERVER_KEYS.includes(key));
     });
     panel.querySelector('.rt-close').addEventListener('click', () => panel.classList.add('hidden'));
     panel.querySelector('.rt-reset').addEventListener('click', () => {
       settings = { ...DEFAULTS };
+      cardClosed = false;
       fillPanel();
       emit(true);
     });
@@ -301,7 +480,6 @@
     createLayer,
     mountControls,
     serverOptions,
-    eventLines,
     get settings() {
       return settings;
     },
