@@ -2063,6 +2063,72 @@ function signalTradeLevels(entry, isBuy) {
   };
 }
 
+// Telegram: the same message the chart's signal panel sends, posted by the
+// server so it goes out with no browser open. TP/SL results follow from the
+// existing monitor (monitorTradeSignals) through the saved signal document.
+const SERVER_SIGNAL_OWNER_ID = 'server-signals';
+
+function formatTelegramPrice(value) {
+  return Number(value).toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
+}
+
+async function postSignalToTelegram(db, marker, isBuy, entry) {
+  const signalId = `${marker.kind}:${marker.strategy || 'ksi'}:${marker.time}`;
+  const entryLow = isBuy ? entry - TRADE_ENTRY_RANGE_MOVE : entry;
+  const entryHigh = isBuy ? entry : entry + TRADE_ENTRY_RANGE_MOVE;
+  const base = isBuy ? entryHigh : entryLow;
+  const step = isBuy ? 1 : -1;
+  const levels = {
+    sl: isBuy ? entryLow - TRADE_SL_BUFFER_MOVE : entryHigh + TRADE_SL_BUFFER_MOVE,
+    tp1: base + step * 5,
+    tp2: base + step * 10,
+    tp3: base + step * 15,
+  };
+  const entryText = isBuy
+    ? `${formatTelegramPrice(entryHigh)} - ${formatTelegramPrice(entryLow)}`
+    : `${formatTelegramPrice(entryLow)} - ${formatTelegramPrice(entryHigh)}`;
+  const reserved = await reserveTelegramSignalNumber(SERVER_SIGNAL_OWNER_ID);
+  const text = [
+    `⚡️ [KÈO ${reserved.number}] ${isBuy ? 'BUY' : 'SELL'}`,
+    '',
+    `Entry : ${entryText}`,
+    '',
+    `SL : ${formatTelegramPrice(levels.sl)} ⚔️`,
+    '',
+    `TP 1 : ${formatTelegramPrice(levels.tp1)} 🍀🍀`,
+    '',
+    `TP 2 : ${formatTelegramPrice(levels.tp2)} 🍀🍀`,
+    '',
+    `TP 3 : ${formatTelegramPrice(levels.tp3)} 🍀🍀`,
+  ].join('\n');
+  if (process.env.SIGNAL_SCAN_TEST === '1') console.log(text);
+  const delivery = await deliverTelegramText(text, `open:${signalId}`);
+  if (delivery?.deduplicated) return;
+  const signal = normalizeTradeSignal({
+    id: signalId,
+    number: reserved.number,
+    signalDate: reserved.dateKey,
+    signalNumberTimeZone: reserved.timeZone,
+    symbol: SIGNAL_SCAN_SYMBOL,
+    interval: SIGNAL_SCAN_INTERVAL,
+    side: isBuy ? 'BUY' : 'SELL',
+    isBuy,
+    entry,
+    entryLow,
+    entryHigh,
+    entryText,
+    ...levels,
+    time: marker.time,
+  });
+  await db.collection(telegramSignalsCollectionName).doc(ownedSignalDocumentId(SERVER_SIGNAL_OWNER_ID, signal.id)).set({
+    ...signal,
+    ownerId: SERVER_SIGNAL_OWNER_ID,
+    owner: 'KIM CHỈ VÀNG',
+    updatedAt: nowIso(),
+  });
+  console.log(`Telegram: sent KÈO ${reserved.number} ${signal.side}.`);
+}
+
 async function signalAlertRecipients(db) {
   const snapshot = await db.collection(signalAlertPrefsCollectionName).where('enabled', '==', true).get();
   if (snapshot.empty) return [];
@@ -2147,6 +2213,13 @@ async function scanForNewSignal() {
       }
     }
     console.log(`Signal ${broadcastId}: pushed to ${sent} device(s) of ${recipients.length} member(s).`);
+    if (!testMode || process.env.SIGNAL_SCAN_TEST_TELEGRAM === '1') {
+      try {
+        await postSignalToTelegram(db, marker, isBuy, entry);
+      } catch (error) {
+        console.warn(`Telegram signal failed: ${error.message}`);
+      }
+    }
     if (testMode) console.log(`${notification.title}\n${notification.body}`);
   } catch (error) {
     console.warn(`Signal scan failed: ${error.message}`);

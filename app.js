@@ -2734,7 +2734,10 @@ function renderSignalNotice(candles, markers, levels) {
   const isNewSignal = signalDetectionReady && latestSignalId !== signal.id;
   const isAutoTelegramInterval = levels.interval === TELEGRAM_AUTO_INTERVAL;
   const canAutoSendSignal = isAutoTelegramInterval && isSignalOnClosedCandle(signal, candles);
-  const shouldAutoSendSignal = signalDetectionReady
+  // The server posts new signals to Telegram itself (scanForNewSignal in
+  // server.js), so the browser no longer auto-sends; the send button stays.
+  const shouldAutoSendSignal = false
+    && signalDetectionReady
     && !suppressAutoSend
     && canAutoSendSignal
     && latestAutoTelegramSignalId !== signal.id
