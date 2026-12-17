@@ -1561,9 +1561,205 @@ function computeIndicators(candles, levels, options = {}) {
     : tradeMarkers;
   const markers = [...diamondMarkers, ...visibleTradeMarkers, ...diamondLineTradeMarkers].sort((a, b) => a.index - b.index);
 
-  return { ksi, bullishness, markers, trendPhases, diamondLine };
+  const rtZones = options.rt && options.rt.enabled === false ? [] : computeRtZones(candles, options.rt);
+
+  return { ksi, bullishness, markers, trendPhases, diamondLine, rtZones };
 }
 
+// ---- RT (retest) zones ----------------------------------------------------
+// RT SELL: the first red candle after a run of green candles (the turn at
+// the top of a push). RT BUY: the first green candle after a run of reds.
+// The zone is that candle's full range (wicks included). It is shown once a
+// later candle sits completely outside it; it expires when price closes
+// (or wicks) through it from the other side.
+const RT_DEFAULTS = {
+  enabled: true,
+  side: 'both', // both | sell | buy
+  leaveMode: 'leave', // leave: a candle fully outside the zone; confirm: a close beyond it
+  discardMode: 'close', // before leaving: drop the RT candle on a close (or 'wick') beyond its far side
+  expireMode: 'close', // close: a close through the zone; touch: price touching it
+  wickThrough: true, // a wick going right through the zone also expires it
+  overlapKeepNewest: true,
+  overlapPercent: 50,
+  insideDropsOld: true,
+  maxActivePerSide: 1, // like Nosd: draw only the newest still-valid zone per side
+  minOpposite: 1,
+  requireExtreme: false,
+  emaFilter: false,
+  emaLength: 50,
+  showOnlyAfterLeave: true,
+  keepExpired: true,
+  maxZones: 60,
+};
 
-module.exports = { computeLevels, computeIndicators, formatPrice };
+function normalizeRtOptions(input) {
+  const raw = input && typeof input === 'object' ? input : {};
+  const pick = (key, allowed) => (allowed.includes(raw[key]) ? raw[key] : RT_DEFAULTS[key]);
+  const bool = (key) => (typeof raw[key] === 'boolean' ? raw[key] : RT_DEFAULTS[key]);
+  const int = (key, min, max) => {
+    const value = Math.round(Number(raw[key]));
+    return Number.isFinite(value) ? clamp(value, min, max) : RT_DEFAULTS[key];
+  };
+  return {
+    enabled: bool('enabled'),
+    side: pick('side', ['both', 'sell', 'buy']),
+    leaveMode: pick('leaveMode', ['leave', 'confirm']),
+    discardMode: pick('discardMode', ['close', 'wick']),
+    expireMode: pick('expireMode', ['close', 'touch']),
+    wickThrough: bool('wickThrough'),
+    overlapKeepNewest: bool('overlapKeepNewest'),
+    overlapPercent: int('overlapPercent', 1, 100),
+    insideDropsOld: bool('insideDropsOld'),
+    maxActivePerSide: int('maxActivePerSide', 1, 20),
+    minOpposite: int('minOpposite', 1, 10),
+    requireExtreme: bool('requireExtreme'),
+    emaFilter: bool('emaFilter'),
+    emaLength: int('emaLength', 2, 400),
+    showOnlyAfterLeave: bool('showOnlyAfterLeave'),
+    keepExpired: bool('keepExpired'),
+    maxZones: int('maxZones', 1, 300),
+  };
+}
+
+function rtCandleColor(candle) {
+  if (candle.close > candle.open) return 'green';
+  if (candle.close < candle.open) return 'red';
+  return 'flat';
+}
+
+function computeRtZones(candles, rawOptions) {
+  const opts = normalizeRtOptions(rawOptions);
+  if (!Array.isArray(candles) || candles.length < 3) return [];
+  const emaValues = opts.emaFilter ? ema(candles.map((item) => item.close), opts.emaLength) : null;
+  const pending = [];
+  const shown = [];
+  let nextId = 1;
+
+  const showZone = (zone, index) => {
+    zone.shown = true;
+    zone.leftIndex = index;
+    if (opts.overlapKeepNewest) {
+      for (let k = shown.length - 1; k >= 0; k -= 1) {
+        const old = shown[k];
+        if (old.side !== zone.side || old.status !== 'active') continue;
+        const height = old.top - old.bottom;
+        const covered = Math.max(0, Math.min(old.top, zone.top) - Math.max(old.bottom, zone.bottom));
+        const inside = zone.top <= old.top && zone.bottom >= old.bottom;
+        if ((height > 0 && (covered / height) * 100 >= opts.overlapPercent) || (opts.insideDropsOld && inside)) {
+          shown.splice(k, 1);
+        }
+      }
+    }
+    shown.push(zone);
+  };
+
+  for (let i = 0; i < candles.length; i += 1) {
+    const candle = candles[i];
+
+    // 1. Candidates waiting for price to leave the zone.
+    for (let k = pending.length - 1; k >= 0; k -= 1) {
+      const zone = pending[k];
+      if (zone.index >= i) continue;
+      const isBuy = zone.side === 'buy';
+      const brokeFarSide = isBuy
+        ? (opts.discardMode === 'wick' ? candle.low : candle.close) < zone.bottom
+        : (opts.discardMode === 'wick' ? candle.high : candle.close) > zone.top;
+      if (brokeFarSide) {
+        pending.splice(k, 1);
+        if (zone.shown) {
+          zone.status = 'expired';
+          zone.endIndex = i;
+        }
+        continue;
+      }
+      const left = opts.leaveMode === 'confirm'
+        ? (isBuy ? candle.close > zone.top : candle.close < zone.bottom)
+        : (isBuy ? candle.low > zone.top : candle.high < zone.bottom);
+      if (left) {
+        pending.splice(k, 1);
+        if (zone.shown) {
+          zone.leftIndex = i;
+        } else {
+          showZone(zone, i);
+        }
+      }
+    }
+
+    // 2. Live zones: expire when price comes back through them.
+    for (const zone of shown) {
+      if (zone.status !== 'active' || zone.leftIndex === undefined || zone.leftIndex >= i || pending.includes(zone)) continue;
+      const isBuy = zone.side === 'buy';
+      const closedThrough = isBuy ? candle.close < zone.bottom : candle.close > zone.top;
+      const wickedThrough = opts.wickThrough && (isBuy ? candle.low < zone.bottom : candle.high > zone.top);
+      const touched = opts.expireMode === 'touch' && (isBuy ? candle.low <= zone.top : candle.high >= zone.bottom);
+      if (closedThrough || wickedThrough || touched) {
+        zone.status = 'expired';
+        zone.endIndex = i;
+      } else if (zone.retestIndex === undefined && (isBuy ? candle.low <= zone.top : candle.high >= zone.bottom)) {
+        zone.retestIndex = i;
+      }
+    }
+
+    // 3. Is this candle a new RT candle?
+    const color = rtCandleColor(candle);
+    if (color === 'flat') continue;
+    const side = color === 'red' ? 'sell' : 'buy';
+    if (opts.side !== 'both' && opts.side !== side) continue;
+    const opposite = color === 'red' ? 'green' : 'red';
+    let run = 0;
+    for (let j = i - 1; j >= 0 && rtCandleColor(candles[j]) === opposite; j -= 1) run += 1;
+    if (run < opts.minOpposite) continue;
+    if (opts.requireExtreme) {
+      let extreme = true;
+      for (let j = i - run; j < i; j += 1) {
+        if (side === 'sell' ? candles[j].high > candle.high : candles[j].low < candle.low) {
+          extreme = false;
+          break;
+        }
+      }
+      if (!extreme) continue;
+    }
+    if (emaValues && (side === 'sell' ? candle.close > emaValues[i] : candle.close < emaValues[i])) continue;
+
+    const zone = {
+      id: nextId,
+      side,
+      index: i,
+      top: candle.high,
+      bottom: candle.low,
+      status: 'active',
+      shown: false,
+    };
+    nextId += 1;
+    pending.push(zone);
+    if (!opts.showOnlyAfterLeave) showZone(zone, undefined);
+  }
+
+  // Like Nosd: of the zones still valid, only the newest per side are drawn
+  // (an older one comes back if the newer one gets broken).
+  const newestLive = new Set();
+  for (const side of ['buy', 'sell']) {
+    shown
+      .filter((zone) => zone.side === side && zone.status === 'active')
+      .slice(-opts.maxActivePerSide)
+      .forEach((zone) => newestLive.add(zone));
+  }
+
+  const result = shown
+    .filter((zone) => (zone.status === 'active' ? newestLive.has(zone) : opts.keepExpired))
+    .slice(-opts.maxZones)
+    .map((zone) => ({
+      side: zone.side,
+      status: zone.status,
+      time: candles[zone.index].time,
+      endTime: zone.endIndex !== undefined ? candles[zone.endIndex].time : null,
+      leftTime: zone.leftIndex !== undefined ? candles[zone.leftIndex].time : null,
+      retestTime: zone.retestIndex !== undefined ? candles[zone.retestIndex].time : null,
+      top: quantizePrice(zone.top),
+      bottom: quantizePrice(zone.bottom),
+    }));
+  return result;
+}
+
+module.exports = { computeLevels, computeIndicators, computeRtZones, normalizeRtOptions, formatPrice };
 

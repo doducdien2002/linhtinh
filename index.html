@@ -10,7 +10,7 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/app-icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="stylesheet" href="./styles.css?v=20261217-draw" />
+    <link rel="stylesheet" href="./styles.css?v=20261217-rt" />
     <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.1.0/dist/lightweight-charts.standalone.production.js"></script>
     <style>
       .admin-tabs { display: flex; gap: 8px; margin-bottom: 12px; }
@@ -69,6 +69,10 @@
                 <span>Kim cương</span>
               </label>
             </div>
+          </div>
+          <div class="rt-control">
+            <button id="rtToggleButton" class="rt-toggle" type="button" title="Nến RT – vùng retest" aria-pressed="true">RT</button>
+            <button id="rtSettingsButton" class="rt-gear" type="button" title="Cài đặt RT" aria-label="Cài đặt RT">&#9881;</button>
           </div>
           <button class="icon-button" type="button" data-action="fit" aria-label="Fit chart">&#x2922;</button>
           <button class="icon-button" type="button" data-action="zoom-out" aria-label="Zoom out">&#8722;</button>
@@ -257,6 +261,7 @@
     </section>
 
     <script src="./drawing-tools.js?v=20261217-draw"></script>
-    <script src="./app.js?v=20261217-draw"></script>
+    <script src="./rt-zones.js?v=20261217-rt"></script>
+    <script src="./app.js?v=20261217-rt"></script>
   </body>
 </html>

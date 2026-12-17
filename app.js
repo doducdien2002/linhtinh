@@ -208,6 +208,7 @@ let hideDiamondSignals = savedHiddenDefaultOn('hideDiamondSignals');
 let hiddenPriceLevels = new Set();
 let suppressNextSignalSend = false;
 let drawingTools = null;
+let rtLayer = null;
 let authHeartbeatTimer = null;
 let authState = {
   sessionId: window.localStorage.getItem('craziiSessionId') || '',
@@ -1230,6 +1231,7 @@ async function fetchServerIndicators(candles, dailyCandles) {
       hideProbabilitySignals,
       hideAddSignals,
       hideDiamondSignals,
+      rt: window.CraziiRt ? window.CraziiRt.serverOptions() : undefined,
     }),
   });
   const data = await response.json().catch(() => ({}));
@@ -1272,6 +1274,7 @@ async function renderComputed(candles, dailyCandles, shouldFit = false) {
   }
 
   setMarkers(indicators.markers);
+  rtLayer?.setZones(indicators.rtZones || []);
   updatePaneTitles(indicators);
   updateAnalysis(levels, indicators);
   renderSignalNotice(candles, indicators.markers, levels);
@@ -1360,6 +1363,8 @@ function renderDiamondMarkers(markers = latestMarkers) {
 
 function initChart() {
   drawingTools?.destroy();
+  rtLayer?.destroy();
+  rtLayer = null;
   drawingTools = null;
   if (chart) chart.remove();
   markerLayer?.remove();
@@ -1446,6 +1451,9 @@ function initChart() {
       formatPrice,
       color: '#2962ff',
     });
+  }
+  if (window.CraziiRt) {
+    rtLayer = window.CraziiRt.createLayer({ chart, series: candleSeries });
   }
 
   ksiSeries = chart.addSeries(LightweightCharts.HistogramSeries, {
@@ -3095,6 +3103,15 @@ for (const button of el.iconButtons) {
   button.addEventListener('click', () => handleChartAction(button.dataset.action));
 }
 el.limit.addEventListener('change', loadChart);
+
+window.CraziiRt?.mountControls({
+  buttonEl: document.querySelector('#rtToggleButton'),
+  settingsEl: document.querySelector('#rtSettingsButton'),
+  panelHost: document.body,
+});
+window.CraziiRt?.onChange((settings, needsRecompute) => {
+  if (needsRecompute && currentCandles?.length) renderComputed(currentCandles, currentDailyCandles);
+});
 
 el.loginForm?.addEventListener('submit', async (event) => {
   event.preventDefault();

@@ -1395,6 +1395,7 @@ async function handleIndicatorCompute(req, res) {
       hideProbabilitySignals: payload.hideProbabilitySignals === true,
       hideAddSignals: payload.hideAddSignals === true,
       hideDiamondSignals: payload.hideDiamondSignals === true,
+      rt: payload.rt && typeof payload.rt === 'object' ? payload.rt : {},
     });
     sendJson(res, 200, { ok: true, levels, indicators });
   } catch (error) {
