@@ -72,9 +72,12 @@ const contentTypes = {
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
   '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
 };
+const servableExtensions = new Set(['.html', '.css', '.js', '.svg', '.png', '.ico', '.webmanifest']);
 
 function securityHeaders(type) {
   const headers = {
@@ -1188,6 +1191,11 @@ function signalDocumentId(signal) {
   return String(signal?.id || '').replace(/\//g, '_').slice(0, 240);
 }
 
+function ownedSignalDocumentId(ownerId, signalId) {
+  const owner = String(ownerId || '').replace(/\//g, '_').slice(0, 80);
+  return `${owner}__${String(signalId || '').replace(/\//g, '_')}`.slice(0, 400);
+}
+
 function deliveryDocumentId(deliveryId) {
   const normalized = String(deliveryId || '').trim();
   if (!normalized) return '';
@@ -1325,7 +1333,11 @@ async function handleTradeSignals(req, res, url) {
     const batch = db.batch();
     for (const input of incoming) {
       const signal = normalizeTradeSignal(input);
-      batch.set(collection.doc(signal.id), {
+      // The browser builds signal ids as kind:strategy:time, so two accounts
+      // watching the same chart send the same id. Key the document by owner
+      // too, or each sync overwrites the other account's signal (ownerId
+      // included) and only the last account gets its TP/SL notifications.
+      batch.set(collection.doc(ownedSignalDocumentId(auth.user.id, signal.id)), {
         ...signal,
         ownerId: auth.user.id,
         owner: auth.user.username,
@@ -1967,9 +1979,16 @@ function serveFile(res, pathname) {
     send(res, 403, 'Forbidden');
     return;
   }
+  // Only serve the frontend's own static asset types, and never dotfiles or
+  // dot-folders (.git, .env.production...), backups (app.js.bak-codex) or
+  // node_modules: anything else in the deploy folder stays private.
+  const extension = path.extname(lowerName);
+  const segments = relativePath.split(path.sep);
   if (
-    blockedFileNames.has(lowerName)
-    || lowerName.endsWith('.bak')
+    !servableExtensions.has(extension)
+    || segments.some((segment) => segment.startsWith('.') || segment === 'node_modules')
+    || lowerName.includes('.bak')
+    || blockedFileNames.has(lowerName)
     || lowerName.endsWith('.config.json')
     || lowerName.endsWith('.store.json')
     || lowerName.endsWith('.pine')
@@ -1991,7 +2010,20 @@ function serveFile(res, pathname) {
   });
 }
 
-const server = http.createServer(async (req, res) => {
+const server = http.createServer((req, res) => {
+  // A bad Host header or a malformed %-escape (e.g. GET /%E0%A4%A) throws.
+  // Uncaught, that rejection would crash the whole Node process.
+  handleRequest(req, res).catch((error) => {
+    console.warn(`Request failed for ${String(req.url || '').slice(0, 200)}: ${error.message}`);
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
+    send(res, error instanceof URIError || error instanceof TypeError ? 400 : 500, 'Bad request');
+  });
+});
+
+async function handleRequest(req, res) {
   const url = new URL(req.url, `http://${req.headers.host || `${host}:${port}`}`);
 
   if (req.method === 'OPTIONS') {
@@ -2103,10 +2135,16 @@ const server = http.createServer(async (req, res) => {
   }
 
   serveFile(res, decodeURIComponent(url.pathname));
-});
+}
 
 server.on('upgrade', (req, socket) => {
-  const url = new URL(req.url, `http://${req.headers.host || `${host}:${port}`}`);
+  let url;
+  try {
+    url = new URL(req.url, `http://${req.headers.host || `${host}:${port}`}`);
+  } catch (error) {
+    socket.destroy();
+    return;
+  }
   if (url.pathname !== '/api/ws/price') {
     socket.destroy();
     return;
