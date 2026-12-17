@@ -639,20 +639,6 @@ select {
   pointer-events: none;
 }
 
-.draw-layer {
-  position: absolute;
-  inset: 0;
-  z-index: 6;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-
-.chart-frame.drawing-active .draw-layer {
-  pointer-events: auto;
-  cursor: crosshair;
-}
-
 .level-layer {
   position: absolute;
   inset: 0;
@@ -1929,5 +1915,140 @@ select {
 
   .analysis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ---- Drawing tools (drawing-tools.js) ------------------------------------ */
+.dt-toolbar {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  bottom: 8px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 40px;
+  padding: 5px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  background: rgba(19, 23, 34, 0.94);
+  border: 1px solid #2a2e39;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(6px);
+}
+
+.dt-toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+.dt-btn {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: #b2b5be;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.dt-btn svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dt-btn:hover:not(:disabled) {
+  color: #ffffff;
+  background: #2a2e39;
+}
+
+.dt-btn.active {
+  color: #ffffff;
+  background: #2962ff;
+}
+
+.dt-btn.dt-toggle.active {
+  color: #f0b90b;
+  background: rgba(240, 185, 11, 0.14);
+}
+
+.dt-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.dt-sep {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 1px;
+  margin: 4px 0;
+  background: #2a2e39;
+}
+
+.dt-fab {
+  position: absolute;
+  left: 12px;
+  bottom: 44px;
+  z-index: 31;
+  display: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: #ffffff;
+  background: #2962ff;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: 0 6px 18px rgba(41, 98, 255, 0.45);
+  cursor: pointer;
+}
+
+.dt-fab svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dt-fab.active {
+  background: #f0b90b;
+  color: #131722;
+}
+
+/* Phones: tools hide behind the pencil button, like a floating palette. */
+@media (max-width: 760px) {
+  .dt-fab {
+    display: grid;
+  }
+
+  .dt-toolbar {
+    display: none;
+    bottom: 96px;
+    width: 44px;
+  }
+
+  .dt-open .dt-toolbar {
+    display: flex;
+  }
+
+  .dt-btn {
+    width: 36px;
+    height: 36px;
   }
 }

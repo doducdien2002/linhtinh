@@ -38,8 +38,6 @@ const el = {
   showDiamondSignals: document.querySelector('#showDiamondSignalsCheckbox'),
   timeframeButtons: [...document.querySelectorAll('.timeframe-button')],
   iconButtons: [...document.querySelectorAll('.icon-button[data-action]')],
-  drawToolButtons: [...document.querySelectorAll('.draw-tool-button[data-draw-tool]')],
-  clearDrawings: document.querySelector('#clearDrawingsButton'),
   chartFrame: document.querySelector('.chart-frame'),
   ksiTitle: document.querySelector('#ksiTitle'),
   kcxTitle: document.querySelector('#kcxTitle'),
@@ -132,7 +130,6 @@ let blinkSeries;
 let markerApi;
 let markerLayer;
 let levelLayer;
-let drawLayer;
 let chartResizeObserver;
 let chartResizeFrame = null;
 
@@ -210,10 +207,7 @@ let hideProbabilitySignals = savedHiddenDefaultOn('hideProbabilitySignals');
 let hideDiamondSignals = savedHiddenDefaultOn('hideDiamondSignals');
 let hiddenPriceLevels = new Set();
 let suppressNextSignalSend = false;
-let drawingMode = '';
-let pendingDrawPoint = null;
-let previewDrawPoint = null;
-let drawings = [];
+let drawingTools = null;
 let authHeartbeatTimer = null;
 let authState = {
   sessionId: window.localStorage.getItem('craziiSessionId') || '',
@@ -1285,7 +1279,6 @@ async function renderComputed(candles, dailyCandles, shouldFit = false) {
   window.requestAnimationFrame(() => {
     renderLevelBadges(latestLevelItems);
     renderDiamondMarkers();
-    renderDrawings();
   });
 }
 
@@ -1365,152 +1358,16 @@ function renderDiamondMarkers(markers = latestMarkers) {
   }
 }
 
-function syncDrawingToolButtons() {
-  for (const button of el.drawToolButtons) {
-    const tool = button.dataset.drawTool;
-    button.classList.toggle('active', tool === drawingMode || (tool === 'cursor' && !drawingMode));
-  }
-  el.chartFrame?.classList.toggle('drawing-active', Boolean(drawingMode));
-}
-
-function setDrawingMode(mode) {
-  if (mode === 'cursor') {
-    drawingMode = '';
-    pendingDrawPoint = null;
-    previewDrawPoint = null;
-    syncDrawingToolButtons();
-    renderDrawings();
-    return;
-  }
-
-  drawingMode = drawingMode === mode ? '' : mode;
-  pendingDrawPoint = null;
-  previewDrawPoint = null;
-  syncDrawingToolButtons();
-  renderDrawings();
-}
-
-function clearDrawings() {
-  drawings = [];
-  pendingDrawPoint = null;
-  previewDrawPoint = null;
-  renderDrawings();
-}
-
-function chartPointFromEvent(event) {
-  if (!chart || !candleSeries) return null;
-  const rect = el.chart.getBoundingClientRect();
-  const x = event.clientX - rect.left;
-  const y = event.clientY - rect.top;
-  const time = chart.timeScale().coordinateToTime(x);
-  const price = candleSeries.coordinateToPrice(y);
-  if (time === null || !Number.isFinite(price)) return null;
-  return { time, price };
-}
-
-function handleDrawPointerDown(event) {
-  if (!drawingMode) return;
-  const point = chartPointFromEvent(event);
-  if (!point) return;
-  event.preventDefault();
-  event.stopPropagation();
-
-  if (drawingMode === 'hline') {
-    drawings.push({ type: 'hline', price: point.price });
-    pendingDrawPoint = null;
-    previewDrawPoint = null;
-    renderDrawings();
-    return;
-  }
-
-  if (!pendingDrawPoint) {
-    pendingDrawPoint = point;
-    previewDrawPoint = point;
-    renderDrawings();
-    return;
-  }
-
-  drawings.push({ type: 'trendline', start: pendingDrawPoint, end: point });
-  pendingDrawPoint = null;
-  previewDrawPoint = null;
-  renderDrawings();
-}
-
-function handleDrawPointerMove(event) {
-  if (!drawingMode || !pendingDrawPoint) return;
-  previewDrawPoint = chartPointFromEvent(event);
-  renderDrawings();
-}
-
-function createSvgNode(name, attributes) {
-  const node = document.createElementNS('http://www.w3.org/2000/svg', name);
-  for (const [key, value] of Object.entries(attributes)) {
-    node.setAttribute(key, String(value));
-  }
-  return node;
-}
-
-function appendDrawingLine(start, end, dashed = false) {
-  if (!drawLayer || !chart || !candleSeries) return;
-  const x1 = chart.timeScale().timeToCoordinate(start.time);
-  const x2 = chart.timeScale().timeToCoordinate(end.time);
-  const y1 = candleSeries.priceToCoordinate(start.price);
-  const y2 = candleSeries.priceToCoordinate(end.price);
-  if (x1 === null || x2 === null || y1 === null || y2 === null) return;
-
-  drawLayer.appendChild(createSvgNode('line', {
-    x1,
-    y1,
-    x2,
-    y2,
-    stroke: COLORS.yellow,
-    'stroke-width': 2,
-    'stroke-linecap': 'round',
-    'stroke-dasharray': dashed ? '6 5' : '',
-  }));
-}
-
-function appendHorizontalDrawing(price) {
-  if (!drawLayer || !candleSeries) return;
-  const y = candleSeries.priceToCoordinate(price);
-  if (y === null) return;
-  drawLayer.appendChild(createSvgNode('line', {
-    x1: 0,
-    y1: y,
-    x2: el.chart.clientWidth,
-    y2: y,
-    stroke: COLORS.yellow,
-    'stroke-width': 2,
-    'stroke-dasharray': '7 5',
-  }));
-}
-
-function renderDrawings() {
-  if (!drawLayer) return;
-  drawLayer.setAttribute('viewBox', `0 0 ${el.chart.clientWidth} ${el.chart.clientHeight}`);
-  drawLayer.replaceChildren();
-
-  for (const drawing of drawings) {
-    if (drawing.type === 'hline') appendHorizontalDrawing(drawing.price);
-    if (drawing.type === 'trendline') appendDrawingLine(drawing.start, drawing.end);
-  }
-
-  if (pendingDrawPoint && previewDrawPoint) {
-    appendDrawingLine(pendingDrawPoint, previewDrawPoint, true);
-  }
-}
-
 function initChart() {
+  drawingTools?.destroy();
+  drawingTools = null;
   if (chart) chart.remove();
   markerLayer?.remove();
   levelLayer?.remove();
-  drawLayer?.remove();
   levelLayer = document.createElement('div');
   levelLayer.className = 'level-layer';
   markerLayer = document.createElement('div');
   markerLayer.className = 'marker-layer';
-  drawLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  drawLayer.classList.add('draw-layer');
   el.chart.appendChild(levelLayer);
   el.chart.appendChild(markerLayer);
 
@@ -1566,9 +1423,6 @@ function initChart() {
   });
   el.chart.appendChild(levelLayer);
   el.chart.appendChild(markerLayer);
-  el.chart.appendChild(drawLayer);
-  drawLayer.addEventListener('pointerdown', handleDrawPointerDown);
-  drawLayer.addEventListener('pointermove', handleDrawPointerMove);
 
   candleSeries = chart.addSeries(LightweightCharts.CandlestickSeries, {
     priceLineVisible: false,
@@ -1580,6 +1434,19 @@ function initChart() {
     wickUpColor: COLORS.candleUp,
     wickDownColor: COLORS.candleDown,
   }, 0);
+
+  if (window.CraziiDrawingTools) {
+    const drawingSymbol = String(el.symbol?.value || el.symbolPreset?.value || 'XAUUSD').trim().toUpperCase();
+    drawingTools = window.CraziiDrawingTools.create({
+      chart,
+      series: candleSeries,
+      container: el.chart,
+      host: el.chartFrame,
+      storageKey: `craziiDrawings.v1:${drawingSymbol}`,
+      formatPrice,
+      color: '#2962ff',
+    });
+  }
 
   ksiSeries = chart.addSeries(LightweightCharts.HistogramSeries, {
     autoscaleInfoProvider: fixedAutoscale(0, 4.4),
@@ -1618,7 +1485,6 @@ function initChart() {
 
   chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
     renderDiamondMarkers();
-    renderDrawings();
   });
 
   ensureChartResizeObserver();
@@ -2975,7 +2841,6 @@ function handleViewportChange() {
   applyChartSize();
   renderLevelBadges(latestLevelItems);
   renderDiamondMarkers();
-  renderDrawings();
 }
 
 window.addEventListener('resize', handleViewportChange);
@@ -3229,16 +3094,6 @@ for (const button of el.timeframeButtons) {
 for (const button of el.iconButtons) {
   button.addEventListener('click', () => handleChartAction(button.dataset.action));
 }
-for (const button of el.drawToolButtons) {
-  button.addEventListener('click', (event) => {
-    event.stopPropagation();
-    setDrawingMode(button.dataset.drawTool);
-  });
-}
-el.clearDrawings?.addEventListener('click', (event) => {
-  event.stopPropagation();
-  clearDrawings();
-});
 el.limit.addEventListener('change', loadChart);
 
 el.loginForm?.addEventListener('submit', async (event) => {
@@ -3338,5 +3193,4 @@ hiddenPriceLevels = loadHiddenPriceLevels();
 syncSignalFilterMenu();
 syncLevelVisibilityControls();
 syncTimeframeButtons();
-syncDrawingToolButtons();
 bootApp();
