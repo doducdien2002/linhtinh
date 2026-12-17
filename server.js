@@ -105,7 +105,7 @@ function securityHeaders(type) {
       "script-src 'self' https://cdn.jsdelivr.net https://accounts.google.com/gsi/client",
       "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
       "img-src 'self' data: https://*.googleusercontent.com",
-      "frame-src https://accounts.google.com/gsi/",
+      "frame-src https://accounts.google.com/gsi/ https://www.youtube-nocookie.com",
       "connect-src 'self' https://api.telegram.org wss://stream.binance.com:9443 wss://ws.twelvedata.com https://accounts.google.com/gsi/",
       "frame-ancestors 'none'",
       "base-uri 'self'",
@@ -395,6 +395,11 @@ async function saveAuthStore(store) {
   await runtimeDoc(authStoreDocName).set(store, { merge: false });
 }
 
+// The learning area (Học) is only for accounts the admin has granted it to.
+function hasCourseAccess(user) {
+  return user?.role === 'admin' || user?.courseAccess === true;
+}
+
 function sanitizeUser(user, includeAdminFields = false) {
   const safeUser = {
     id: user.id,
@@ -405,6 +410,7 @@ function sanitizeUser(user, includeAdminFields = false) {
     status: userStatus(user),
     email: user.email || '',
     provider: user.googleSub ? 'google' : 'password',
+    courseAccess: hasCourseAccess(user),
   };
 
   if (!includeAdminFields) return safeUser;
@@ -1159,6 +1165,19 @@ async function handleAuthAdmin(req, res, url) {
         }
         user.activeSessionId = '';
       }
+      await saveAuthStore(store);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (url.pathname === '/api/auth/admin/set-course') {
+      const user = store.users.find((item) => item.id === String(payload.userId || ''));
+      if (!user) {
+        sendJson(res, 404, { ok: false, error: 'Không tìm thấy tài khoản.' });
+        return;
+      }
+      user.courseAccess = payload.enabled === true;
+      user.courseGrantedAt = user.courseAccess ? nowIso() : '';
       await saveAuthStore(store);
       sendJson(res, 200, { ok: true });
       return;
@@ -2391,16 +2410,18 @@ async function handleRequest(req, res) {
     return;
   }
 
+  let auth = null;
   if (
     url.pathname === '/api/yahoo/chart'
     || url.pathname === '/api/binance/klines'
     || url.pathname === '/api/binance/ticker'
     || url.pathname === '/api/tradingview/history'
+    || url.pathname === '/api/learn/lessons'
     || url.pathname === '/api/twelvedata/time_series'
     || url.pathname === '/api/twelvedata/price'
     || url.pathname === '/api/indicators/compute'
   ) {
-    const auth = await requireAuthenticatedRequest(req, res);
+    auth = await requireAuthenticatedRequest(req, res);
     if (!auth) return;
   }
 
@@ -2428,6 +2449,22 @@ async function handleRequest(req, res) {
     const target = new URL('https://api.binance.com/api/v3/ticker/price');
     for (const [key, value] of url.searchParams) target.searchParams.set(key, value);
     proxyJson(res, target);
+    return;
+  }
+
+  if (url.pathname === '/api/learn/lessons') {
+    if (!hasCourseAccess(auth.user)) {
+      sendJson(res, 403, { ok: false, error: 'Tài khoản chưa được cấp khóa học. Liên hệ admin.', reason: 'no_course' });
+      return;
+    }
+    fs.readFile(path.join(root, 'learn', 'lessons.json'), 'utf8', (error, text) => {
+      if (error) {
+        sendJson(res, 500, { ok: false, error: 'Chưa có nội dung bài học.' });
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(text);
+    });
     return;
   }
 

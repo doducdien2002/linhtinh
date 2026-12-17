@@ -12,6 +12,10 @@
 
   const sections = [
     {
+      title: 'Khóa học',
+      pick: () => [document.querySelector('#learnButton')],
+    },
+    {
       title: 'Chỉ báo',
       pick: () => [
         document.querySelector('.signal-filter'),

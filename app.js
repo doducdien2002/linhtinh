@@ -606,6 +606,8 @@ function syncAuthUi() {
     ? `${authState.user.displayName || authState.user.username}`
     : 'Chưa đăng nhập';
   el.adminButton?.classList.toggle('hidden', authState.user?.role !== 'admin');
+  // The Học button only shows for accounts granted the course.
+  window.CraziiLearn?.setUser(loggedIn ? authState.user : null);
   if (el.pushNotificationButton) el.pushNotificationButton.disabled = !loggedIn;
 }
 
@@ -938,12 +940,13 @@ function renderAdminUsers(users) {
     const enabledLabel = user.status === 'rejected' ? 'Đã từ chối' : user.enabled ? 'Đang mở' : 'Đang khóa';
     const who = user.email ? ` · ${escapeHtml(user.email)}` : '';
     const roleLabel = user.role === 'admin' ? 'Admin' : 'User';
+    const courseLabel = user.courseAccess ? ' · 📚 Khóa học' : '';
     const actionLabel = user.enabled ? 'Khóa' : 'Mở';
     return `
       <div class="admin-user-row">
         <div class="admin-user-status ${online ? 'online' : ''}">
           <strong>${escapeHtml(user.username)}</strong>
-          <span>${roleLabel} - ${enabledLabel}${who}</span>
+          <span>${roleLabel} - ${enabledLabel}${courseLabel}${who}</span>
         </div>
         <div>
           <span>${online ? escapeHtml(user.activeDeviceName || 'Đang online') : 'Chưa đăng nhập'}</span>
@@ -959,6 +962,7 @@ function renderAdminUsers(users) {
           ${user.status === 'rejected'
             ? `<button type="button" class="approve" data-admin-action="approve" data-user-id="${user.id}">Duyệt</button>`
             : `<button type="button" data-admin-action="toggle" data-user-id="${user.id}" data-enabled="${user.enabled ? '0' : '1'}">${actionLabel}</button>`}
+          ${user.role === 'admin' ? '' : `<button type="button" class="${user.courseAccess ? '' : 'approve'}" data-admin-action="course" data-user-id="${user.id}" data-enabled="${user.courseAccess ? '0' : '1'}">${user.courseAccess ? 'Thu khóa học' : 'Cấp khóa học'}</button>`}
           ${user.role === 'admin' ? '' : `<button type="button" class="danger" data-admin-action="delete" data-user-id="${user.id}">Xóa</button>`}
         </div>
       </div>
@@ -3658,6 +3662,14 @@ el.adminUsersSection?.addEventListener('click', async (event) => {
   if (action === 'delete') {
     if (!window.confirm('Xóa hẳn tài khoản này? Không khôi phục được.')) return;
     await adminPost('/api/auth/admin/delete-user', { userId });
+    return;
+  }
+
+  if (action === 'course') {
+    await adminPost('/api/auth/admin/set-course', {
+      userId,
+      enabled: button.dataset.enabled === '1',
+    });
     return;
   }
 
