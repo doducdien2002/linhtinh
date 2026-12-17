@@ -218,6 +218,7 @@ let drawingTools = null;
 let rtLayer = null;
 let trendLayer = null;
 let extremesLayer = null;
+let lastPriceLayer = null;
 let trendFrames = {};
 let trendFramesKey = '';
 let trendFramesTimer = null;
@@ -335,8 +336,64 @@ const intervalMs = {
   '30m': 1_800_000,
   '1h': 3_600_000,
   '4h': 14_400_000,
+  '8h': 28_800_000,
+  '12h': 43_200_000,
   '1d': 86_400_000,
+  '1w': 604_800_000,
+  // A month is not a fixed length; this is only an upper-bound guess used for
+  // staleness checks. Candle boundaries use nextCandleTime() instead.
+  '1mo': 2_678_400_000,
 };
+
+// 8h, 12h, week and month candles follow the feed's own session boundaries
+// (gold opens 22:00/23:00 UTC, weeks start Sunday evening), not UTC multiples,
+// so a new candle is opened one period after the previous one instead.
+const sessionAlignedIntervals = new Set(['8h', '12h', '1w', '1mo']);
+
+function nextCandleTime(time, interval) {
+  if (interval === '1mo') {
+    // A month candle opens at the session start (e.g. 30 Nov 22:00 UTC for
+    // December): find the month it belongs to, then the same session hour on
+    // the eve of the next month (31 Dec 22:00 UTC).
+    const ref = new Date((time + 3 * 86400) * 1000);
+    const d = new Date(time * 1000);
+    let minutes = d.getUTCHours() * 60 + d.getUTCMinutes();
+    if (minutes >= 720) minutes -= 1440;
+    return Math.floor(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth() + 1, 1) / 1000) + minutes * 60;
+  }
+  return time + Math.floor((intervalMs[interval] || intervalMs['5m']) / 1000);
+}
+
+// Where a feed lacks a frame (TradingView's free feed has no 8h/12h, Yahoo no
+// 4h/8h/12h, TwelveData no 12h) it is built from smaller candles. Buckets start
+// at the market's session open (gold: 22:00 UTC, 21:00 in US summer time), the
+// way TradingView cuts them, found from the last weekend gap in the data.
+function sessionOffsetSeconds(candles, stepSeconds) {
+  for (let i = candles.length - 1; i > 0; i -= 1) {
+    if (candles[i].time - candles[i - 1].time > 86400) {
+      return ((candles[i].time % 86400) % stepSeconds + stepSeconds) % stepSeconds;
+    }
+  }
+  return 0;
+}
+
+function aggregateCandles(candles, stepSeconds) {
+  const out = [];
+  const offset = sessionOffsetSeconds(candles, stepSeconds);
+  for (const candle of candles) {
+    const bucket = Math.floor((candle.time - offset) / stepSeconds) * stepSeconds + offset;
+    const last = out.at(-1);
+    if (last && last.time === bucket) {
+      last.high = Math.max(last.high, candle.high);
+      last.low = Math.min(last.low, candle.low);
+      last.close = candle.close;
+      last.volume = (last.volume || 0) + (candle.volume || 0);
+    } else {
+      out.push({ ...candle, time: bucket });
+    }
+  }
+  return out;
+}
 
 const yahooIntervalRange = {
   '1m': '8d',
@@ -345,8 +402,15 @@ const yahooIntervalRange = {
   '30m': '60d',
   '1h': '730d',
   '4h': '730d',
+  '8h': '730d',
+  '12h': '730d',
   '1d': '10y',
+  '1w': 'max',
+  '1mo': 'max',
 };
+
+// Yahoo interval names; the hour frames above 1h are built from 1h candles.
+const yahooIntervalName = { '1w': '1wk', '1mo': '1mo', '4h': '1h', '8h': '1h', '12h': '1h' };
 
 const twelveDataInterval = {
   '1m': '1min',
@@ -355,7 +419,11 @@ const twelveDataInterval = {
   '30m': '30min',
   '1h': '1h',
   '4h': '4h',
+  '8h': '8h',
+  '12h': '4h', // no native 12h: three 4h candles are merged
   '1d': '1day',
+  '1w': '1week',
+  '1mo': '1month',
 };
 
 const fallbackPollMs = {
@@ -1085,7 +1153,7 @@ function previousChartDayOpen(candles, currentDay) {
 }
 
 async function fetchBinanceKlines(symbol, interval, limit) {
-  const params = new URLSearchParams({ symbol, interval, limit: String(limit) });
+  const params = new URLSearchParams({ symbol, interval: interval === '1mo' ? '1M' : interval, limit: String(limit) });
   const response = await fetch(`/api/binance/klines?${params}`);
   if (!response.ok) {
     throw new Error(`Binance tráº£ lá»—i ${response.status}. HÃ£y kiá»ƒm tra symbol hoáº·c máº¡ng.`);
@@ -1158,7 +1226,7 @@ function toTwelveDataSymbol(symbol) {
 async function fetchYahooChart(symbol, interval, limit) {
   const params = new URLSearchParams({
     range: yahooIntervalRange[interval] || '5d',
-    interval,
+    interval: yahooIntervalName[interval] || interval,
     includePrePost: 'true',
     t: String(Date.now()),
   });
@@ -1167,10 +1235,13 @@ async function fetchYahooChart(symbol, interval, limit) {
   for (const yahooSymbol of getYahooSymbols(symbol)) {
     try {
       const { result, quote } = await fetchYahooResult(yahooSymbol, params, 'chart');
-      const candles = result.timestamp
+      let candles = result.timestamp
         .map((time, index) => parseYahooBar(time, quote, index))
-        .filter(Boolean)
-        .slice(-limit);
+        .filter(Boolean);
+      if (yahooIntervalName[interval] === '1h' && interval !== '1h') {
+        candles = aggregateCandles(candles, Math.floor(intervalMs[interval] / 1000));
+      }
+      candles = candles.slice(-limit);
       if (candles.length) return candles;
       errors.push(`${yahooSymbol}: empty candles`);
     } catch (error) {
@@ -1262,14 +1333,15 @@ async function fetchTwelveDataCandles(symbol, interval, limit, token) {
   const params = new URLSearchParams({
     symbol: toTwelveDataSymbol(symbol),
     interval: twelveDataInterval[interval] || '5min',
-    outputsize: String(limit),
+    outputsize: String(interval === '12h' ? Math.min(limit * 3, 5000) : limit),
     timezone: 'UTC',
     order: 'ASC',
   });
   if (token) params.set('apikey', token);
   const response = await fetch(`/api/twelvedata/time_series?${params}`);
   if (!response.ok) throw providerError('twelvedata', `TwelveData candle returned ${response.status}.`);
-  return parseTwelveDataValues(await response.json()).slice(-limit);
+  const rows = parseTwelveDataValues(await response.json());
+  return (interval === '12h' ? aggregateCandles(rows, 43_200) : rows).slice(-limit);
 }
 
 async function fetchTwelveDataDaily(symbol, token) {
@@ -1286,7 +1358,15 @@ async function fetchTwelveDataDaily(symbol, token) {
   return parseTwelveDataValues(await response.json());
 }
 
+// TradingView's free feed does not serve 8h / 12h: built from 4h candles.
+const tradingViewBuiltFrames = { '8h': 2, '12h': 3 };
+
 async function fetchTradingViewCandles(symbol, interval, limit) {
+  const factor = tradingViewBuiltFrames[interval];
+  if (factor) {
+    const base = await fetchTradingViewCandles(symbol, '4h', Math.min(limit * factor + factor, 5000));
+    return aggregateCandles(base, Math.floor(intervalMs[interval] / 1000)).slice(-limit);
+  }
   const params = new URLSearchParams({ symbol, interval, limit: String(limit) });
   const response = await fetch(`/api/tradingview/history?${params}`);
   if (!response.ok) throw new Error(`TradingView history returned ${response.status}.`);
@@ -1592,6 +1672,8 @@ function initChart() {
   trendLayer = null;
   extremesLayer?.destroy();
   extremesLayer = null;
+  lastPriceLayer?.destroy();
+  lastPriceLayer = null;
   drawingTools = null;
   if (chart) chart.remove();
   markerLayer?.remove();
@@ -1658,7 +1740,8 @@ function initChart() {
 
   candleSeries = chart.addSeries(LightweightCharts.CandlestickSeries, {
     priceLineVisible: false,
-    lastValueVisible: true,
+    // The last price label is drawn by price-countdown.js (price + candle timer).
+    lastValueVisible: !window.CraziiPriceCountdown,
     upColor: COLORS.candleUp,
     downColor: COLORS.candleDown,
     borderUpColor: COLORS.candleUp,
@@ -1686,6 +1769,14 @@ function initChart() {
     trendLayer = window.CraziiTrend.createLayer({ chart, series: candleSeries, formatPrice, host: el.chartFrame });
   }
   extremesLayer = window.CraziiPriceExtremes?.attach({ chart, series: candleSeries, formatPrice }) || null;
+  lastPriceLayer = window.CraziiPriceCountdown?.attach({
+    chart,
+    series: candleSeries,
+    getStepSeconds: () => Math.floor((intervalMs[el.interval?.value] || intervalMs['5m']) / 1000),
+    getBarEnd: (time) => nextCandleTime(time, el.interval?.value || '5m'),
+    upColor: COLORS.candleUp,
+    downColor: COLORS.candleDown,
+  }) || null;
 
   ksiSeries = chart.addSeries(LightweightCharts.HistogramSeries, {
     autoscaleInfoProvider: fixedAutoscale(0, 4.4),
@@ -1786,6 +1877,8 @@ function formatTelegramTime(timestampSeconds = Math.floor(Date.now() / 1000)) {
 function formatIntervalLabel(interval) {
   const value = String(interval || '').toLowerCase();
   if (value === '1d') return 'D1';
+  if (value === '1w') return 'W1';
+  if (value === '1mo') return 'MN';
   if (value.endsWith('m')) return value.toUpperCase();
   if (value.endsWith('h')) return value.toUpperCase();
   return value.toUpperCase() || '--';
@@ -2661,7 +2754,13 @@ function updateCurrentPrice(price, interval, limit, tickTime = Math.floor(Date.n
   if (lastIndex < 0 || !Number.isFinite(price)) return;
 
   const candle = currentCandles[lastIndex];
-  const liveTime = alignCandleTime(tickTime, interval);
+  let liveTime = alignCandleTime(tickTime, interval);
+  if (sessionAlignedIntervals.has(interval)) {
+    liveTime = candle.time;
+    for (let next = nextCandleTime(candle.time, interval); next <= tickTime; next = nextCandleTime(next, interval)) {
+      liveTime = next;
+    }
+  }
 
   if (liveTime > candle.time) {
     currentCandles.push({
@@ -3038,7 +3137,7 @@ async function loadChart() {
         }
         throw error;
       }
-    }, Math.max(intervalMs[interval] || dailyRefreshMinMs, dailyRefreshMinMs));
+    }, Math.min(Math.max(intervalMs[interval] || dailyRefreshMinMs, dailyRefreshMinMs), 6 * 3_600_000));
   } catch (error) {
     console.error(error);
     el.status.textContent = error.message;
@@ -3070,10 +3169,54 @@ async function loadTrendFrames(source, symbol, interval, token) {
   trendFramesTimer = window.setTimeout(() => loadTrendFrames(source, symbol, interval, token), 5 * 60 * 1000);
 }
 
+const timeframeLabels = {
+  '1m': '1m', '5m': '5m', '15m': '15m', '30m': '30m',
+  '1h': '1h', '4h': '4h', '8h': '8h', '12h': '12h',
+  '1d': '1D', '1w': '1W', '1mo': '1M',
+};
+const timeframeMenu = {
+  button: document.querySelector('#timeframeMoreButton'),
+  label: document.querySelector('#timeframeMoreLabel'),
+  menu: document.querySelector('#timeframeMenu'),
+};
+
 function syncTimeframeButtons() {
+  const value = el.interval.value;
+  // A quick button counts only while it is on screen (the phone hides 1h/4h).
+  let shown = false;
   for (const button of el.timeframeButtons) {
-    button.classList.toggle('active', button.dataset.timeframe === el.interval.value);
+    const active = button.dataset.timeframe === value;
+    button.classList.toggle('active', active);
+    if (active && button.offsetParent !== null) shown = true;
   }
+  if (!timeframeMenu.button) return;
+  // Like TradingView: a frame without its own button shows on the ▾ button.
+  timeframeMenu.label.textContent = shown ? '' : (timeframeLabels[value] || value);
+  timeframeMenu.button.classList.toggle('active', !shown);
+  for (const item of timeframeMenu.menu.querySelectorAll('[data-timeframe]')) {
+    item.classList.toggle('active', item.dataset.timeframe === value);
+  }
+}
+
+function setTimeframeMenuOpen(open) {
+  if (!timeframeMenu.menu) return;
+  timeframeMenu.menu.hidden = !open;
+  timeframeMenu.button.setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  // The toolbar scrolls (overflow: auto) and would clip the menu, so it is
+  // fixed to the viewport and placed under the ▾ button.
+  const rect = timeframeMenu.button.getBoundingClientRect();
+  const width = timeframeMenu.menu.offsetWidth || 196;
+  const left = Math.min(Math.max(8, rect.right - width), window.innerWidth - width - 8);
+  timeframeMenu.menu.style.top = `${Math.round(rect.bottom + 6)}px`;
+  timeframeMenu.menu.style.left = `${Math.round(left)}px`;
+}
+
+function selectTimeframe(value) {
+  setTimeframeMenuOpen(false);
+  if (!value || value === el.interval.value) return;
+  el.interval.value = value;
+  loadChart();
 }
 
 function handleChartAction(action) {
@@ -3355,11 +3498,29 @@ el.interval.addEventListener('change', loadChart);
 updateCandleCountdown();
 window.setInterval(updateCandleCountdown, 250);
 for (const button of el.timeframeButtons) {
-  button.addEventListener('click', () => {
-    if (button.dataset.timeframe === el.interval.value) return;
-    el.interval.value = button.dataset.timeframe;
-    loadChart();
+  button.addEventListener('click', () => selectTimeframe(button.dataset.timeframe));
+}
+if (timeframeMenu.button) {
+  // The toolbar is its own stacking layer under the chart, so the menu lives
+  // on <body> to stay above the chart's cards.
+  document.body.appendChild(timeframeMenu.menu);
+  timeframeMenu.button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    setTimeframeMenuOpen(timeframeMenu.menu.hidden);
   });
+  timeframeMenu.menu.addEventListener('click', (event) => {
+    const item = event.target.closest('[data-timeframe]');
+    if (item) selectTimeframe(item.dataset.timeframe);
+  });
+  document.addEventListener('click', (event) => {
+    if (!timeframeMenu.menu.hidden && !event.target.closest('.timeframe-more, #timeframeMenu')) setTimeframeMenuOpen(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') setTimeframeMenuOpen(false);
+  });
+  window.matchMedia('(max-width: 620px)').addEventListener('change', syncTimeframeButtons);
+  window.addEventListener('resize', () => setTimeframeMenuOpen(false));
+  syncTimeframeButtons();
 }
 for (const button of el.iconButtons) {
   button.addEventListener('click', () => handleChartAction(button.dataset.action));
@@ -3520,3 +3681,15 @@ syncSignalFilterMenu();
 syncLevelVisibilityControls();
 syncTimeframeButtons();
 bootApp();
+
+// The live price ticker ("XAUUSD 5m TRADINGVIEW OANDA LIVE 3678.85 13:04:43")
+// is hidden: the price already sits on the price scale. The pill still shows
+// loading and error messages.
+if (el.status) {
+  const syncStatusVisibility = () => {
+    const text = el.status.textContent || '';
+    el.status.classList.toggle('status-live-hidden', /\bLIVE\b|delayed feed/.test(text));
+  };
+  new MutationObserver(syncStatusVisibility).observe(el.status, { childList: true, characterData: true, subtree: true });
+  syncStatusVisibility();
+}

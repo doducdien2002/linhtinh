@@ -1710,7 +1710,7 @@ async function handleIndicatorCompute(req, res) {
     const payload = await readJsonBody(req, 900000);
     const candles = normalizeIndicatorCandles(payload.candles);
     const dailyCandles = normalizeIndicatorCandles(payload.dailyCandles || candles);
-    const interval = ['1m', '5m', '15m', '30m', '1h', '4h', '1d'].includes(payload.interval)
+    const interval = ['1m', '5m', '15m', '30m', '1h', '4h', '8h', '12h', '1d', '1w', '1mo'].includes(payload.interval)
       ? payload.interval
       : '5m';
     const opOffset = Number(payload.opOffset || 0);
@@ -1927,7 +1927,10 @@ function stopTradingViewStreamIfIdle(stream) {
 }
 
 function tradingViewTimeframe(interval) {
-  return ({ '1m': '1', '5m': '5', '15m': '15', '30m': '30', '1h': '60', '4h': '240', '1d': '1D' })[interval] || '5';
+  return ({
+    '1m': '1', '5m': '5', '15m': '15', '30m': '30', '1h': '60', '4h': '240',
+    '8h': '480', '12h': '720', '1d': '1D', '1w': '1W', '1mo': '1M',
+  })[interval] || '5';
 }
 
 async function fetchTradingViewHistory(symbol, interval, limit) {

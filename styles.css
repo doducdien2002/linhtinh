@@ -3373,3 +3373,126 @@ body.m-layout .tr-table[data-pos='tr'] {
 .create-user-form.allow-email-form {
   grid-template-columns: minmax(0, 1fr) auto;
 }
+
+/* The candle timer now sits under the last price on the price scale
+   (price-countdown.js), like TradingView, so the old corner box is hidden. */
+.candle-countdown {
+  display: none;
+}
+
+/* Timeframe ▾ menu (all frames), TradingView style. */
+.timeframe-more {
+  position: relative;
+  display: inline-flex;
+  margin-right: 6px;
+}
+
+.timeframe-more-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 32px;
+  min-width: 26px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: #b2b5be;
+  font: 700 12px/1 Inter, Arial, sans-serif;
+  cursor: pointer;
+}
+
+.timeframe-more-button:empty,
+.timeframe-more-button #timeframeMoreLabel:empty {
+  display: none;
+}
+
+.timeframe-more-button:hover,
+.timeframe-more-button[aria-expanded="true"] {
+  color: #ffffff;
+  background: #2a2e39;
+}
+
+.timeframe-more-button.active {
+  color: #ffffff;
+  background: #2962ff;
+  border-color: #2962ff;
+  box-shadow: 0 2px 10px rgba(41, 98, 255, 0.35);
+}
+
+.tf-caret {
+  font-size: 10px;
+  opacity: 0.85;
+}
+
+.timeframe-menu {
+  position: fixed;
+  z-index: 1000;
+  width: 196px;
+  padding: 8px;
+  border: 1px solid #2a2e39;
+  border-radius: 8px;
+  background: #1e222d;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
+.timeframe-menu[hidden] {
+  display: none;
+}
+
+.tf-group-title {
+  padding: 6px 4px 4px;
+  color: #787b86;
+  font: 600 11px/1 Inter, Arial, sans-serif;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.tf-group {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.tf-group button {
+  height: 30px;
+  border: 0;
+  border-radius: 6px;
+  background: #2a2e39;
+  color: #d1d4dc;
+  font: 700 12px/1 Inter, Arial, sans-serif;
+  cursor: pointer;
+}
+
+.tf-group button:hover {
+  background: #363a45;
+  color: #ffffff;
+}
+
+.tf-group button.active {
+  background: #2962ff;
+  color: #ffffff;
+}
+
+.toolbar .timeframe-button[data-timeframe="1d"] {
+  margin-right: 0;
+}
+
+/* Phone: keep 1m 5m 15m 1D; 1h, 4h and the rest live in the ▾ menu. */
+body.m-layout .toolbar .timeframe-button.tf-wide {
+  display: none;
+}
+
+body.m-layout .timeframe-more {
+  margin-right: 4px;
+}
+
+body.m-layout .timeframe-more-button {
+  height: 30px;
+  padding: 0 4px;
+}
+
+
+.status-pill.status-live-hidden {
+  display: none;
+}

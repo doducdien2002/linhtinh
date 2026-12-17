@@ -10,7 +10,7 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/app-icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="stylesheet" href="./styles.css?v=20261217-signup" />
+    <link rel="stylesheet" href="./styles.css?v=20261217-tf5" />
     <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.1.0/dist/lightweight-charts.standalone.production.js"></script>
     <style>
       .admin-tabs { display: flex; gap: 8px; margin-bottom: 12px; }
@@ -44,7 +44,34 @@
           <button class="timeframe-button" type="button" data-timeframe="1m">1m</button>
           <button class="timeframe-button" type="button" data-timeframe="5m">5m</button>
           <button class="timeframe-button" type="button" data-timeframe="15m">15m</button>
+          <button class="timeframe-button tf-wide" type="button" data-timeframe="1h">1h</button>
+          <button class="timeframe-button tf-wide" type="button" data-timeframe="4h">4h</button>
           <button class="timeframe-button" type="button" data-timeframe="1d">1D</button>
+          <div class="timeframe-more">
+            <button id="timeframeMoreButton" class="timeframe-more-button" type="button" aria-haspopup="menu" aria-expanded="false" title="Thêm khung thời gian"><span id="timeframeMoreLabel"></span><span class="tf-caret" aria-hidden="true">▾</span></button>
+            <div id="timeframeMenu" class="timeframe-menu" role="menu" hidden>
+              <div class="tf-group-title">Phút</div>
+              <div class="tf-group">
+                <button type="button" role="menuitem" data-timeframe="1m">1m</button>
+                <button type="button" role="menuitem" data-timeframe="5m">5m</button>
+                <button type="button" role="menuitem" data-timeframe="15m">15m</button>
+                <button type="button" role="menuitem" data-timeframe="30m">30m</button>
+              </div>
+              <div class="tf-group-title">Giờ</div>
+              <div class="tf-group">
+                <button type="button" role="menuitem" data-timeframe="1h">1h</button>
+                <button type="button" role="menuitem" data-timeframe="4h">4h</button>
+                <button type="button" role="menuitem" data-timeframe="8h">8h</button>
+                <button type="button" role="menuitem" data-timeframe="12h">12h</button>
+              </div>
+              <div class="tf-group-title">Ngày</div>
+              <div class="tf-group">
+                <button type="button" role="menuitem" data-timeframe="1d">1D</button>
+                <button type="button" role="menuitem" data-timeframe="1w">1W</button>
+                <button type="button" role="menuitem" data-timeframe="1mo">1M</button>
+              </div>
+            </div>
+          </div>
           <div class="signal-filter">
             <button id="signalFilterButton" class="signal-filter-button" type="button" aria-expanded="false">
               Tín hiệu: 3/3
@@ -108,7 +135,11 @@
             <option value="30m">30m</option>
             <option value="1h">1h</option>
             <option value="4h">4h</option>
+            <option value="8h">8h</option>
+            <option value="12h">12h</option>
             <option value="1d">D1</option>
+            <option value="1w">W1</option>
+            <option value="1mo">MN</option>
           </select>
           <select id="limitSelect">
             <option value="300">300</option>
@@ -294,10 +325,11 @@
     <script src="./symbol-catalog.js?v=20261217-sym"></script>
     <script src="./symbol-picker.js?v=20261217-sym"></script>
     <script src="./price-extremes.js?v=20261217-hl"></script>
+    <script src="./price-countdown.js?v=20261217-tf5"></script>
     <script src="./drawing-tools.js?v=20261217-draw"></script>
     <script src="./rt-zones.js?v=20261217-rt2"></script>
     <script src="./trend-structure.js?v=20261217-trend11"></script>
-    <script src="./app.js?v=20261217-signup"></script>
+    <script src="./app.js?v=20261217-tf5"></script>
     <script src="./mobile-layout.js?v=20261217-mobile"></script>
   </body>
 </html>
