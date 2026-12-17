@@ -1563,7 +1563,8 @@ function computeIndicators(candles, levels, options = {}) {
 
   const rtZones = options.rt && options.rt.enabled === false ? [] : computeRtZones(candles, options.rt);
 
-  return { ksi, bullishness, markers, trendPhases, diamondLine, rtZones };
+  const trend = computeTrendStructure(candles, options.interval, options.trend);
+  return { ksi, bullishness, markers, trendPhases, diamondLine, rtZones, trend };
 }
 
 // ---- RT (retest) zones ----------------------------------------------------
@@ -1761,5 +1762,145 @@ function computeRtZones(candles, rawOptions) {
   return result;
 }
 
-module.exports = { computeLevels, computeIndicators, computeRtZones, normalizeRtOptions, formatPrice };
+// ---- Trend structure (break of swing high / low, multi timeframe) ----------
+const TREND_TF_SECONDS = { '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400, '1d': 86400 };
+const TREND_HIGHER_TF = {
+  '1m': ['5m', '15m'],
+  '5m': ['15m', '1h'],
+  '15m': ['1h', '4h'],
+  '30m': ['1h', '4h'],
+  '1h': ['4h', '1d'],
+  '4h': ['1d'],
+  '1d': [],
+};
+const TREND_DEFAULTS = {
+  enabled: true,
+  pivotLength: 3,
+  showContinuation: true,
+  maxEvents: 6,
+};
+
+function normalizeTrendOptions(input) {
+  const raw = input && typeof input === 'object' ? input : {};
+  const int = (key, min, max) => {
+    const value = Math.round(Number(raw[key]));
+    return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : TREND_DEFAULTS[key];
+  };
+  return {
+    enabled: raw.enabled !== false,
+    pivotLength: int('pivotLength', 1, 20),
+    showContinuation: raw.showContinuation === undefined ? TREND_DEFAULTS.showContinuation : raw.showContinuation === true,
+    maxEvents: int('maxEvents', 1, 50),
+  };
+}
+
+function aggregateCandles(candles, seconds) {
+  const out = [];
+  for (const candle of candles) {
+    const bucket = Math.floor(candle.time / seconds) * seconds;
+    const last = out[out.length - 1];
+    if (last && last.time === bucket) {
+      last.high = Math.max(last.high, candle.high);
+      last.low = Math.min(last.low, candle.low);
+      last.close = candle.close;
+    } else {
+      out.push({ time: bucket, open: candle.open, high: candle.high, low: candle.low, close: candle.close });
+    }
+  }
+  return out;
+}
+
+// Walks the candles once. A swing high/low is confirmed `length` bars after it
+// forms; a close beyond the latest unbroken one is a break. trend[i] is the
+// trend after candle i closes: 1 up, -1 down, 0 not known yet.
+function swingStructure(candles, length) {
+  const trend = new Array(candles.length).fill(0);
+  const events = [];
+  let lastHigh = null;
+  let lastLow = null;
+  let state = 0;
+  for (let j = 0; j < candles.length; j += 1) {
+    const p = j - length;
+    if (p >= length) {
+      let isHigh = true;
+      let isLow = true;
+      for (let k = p - length; k <= p + length && (isHigh || isLow); k += 1) {
+        if (k === p) continue;
+        if (k < p ? candles[k].high >= candles[p].high : candles[k].high > candles[p].high) isHigh = false;
+        if (k < p ? candles[k].low <= candles[p].low : candles[k].low < candles[p].low) isLow = false;
+      }
+      if (isHigh) lastHigh = { index: p, price: candles[p].high, broken: false };
+      if (isLow) lastLow = { index: p, price: candles[p].low, broken: false };
+    }
+    const close = candles[j].close;
+    if (lastHigh && !lastHigh.broken && close > lastHigh.price) {
+      lastHigh.broken = true;
+      events.push({ index: j, dir: 1, change: state !== 1, level: lastHigh.price, pivotIndex: lastHigh.index });
+      state = 1;
+    } else if (lastLow && !lastLow.broken && close < lastLow.price) {
+      lastLow.broken = true;
+      events.push({ index: j, dir: -1, change: state !== -1, level: lastLow.price, pivotIndex: lastLow.index });
+      state = -1;
+    }
+    trend[j] = state;
+  }
+  return { trend, events };
+}
+
+// Trend of the higher timeframe as of `time`, using only its closed bars.
+function trendAt(frame, time) {
+  let lo = 0;
+  let hi = frame.candles.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (frame.candles[mid].time <= time) {
+      found = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  return found > 0 ? frame.structure.trend[found - 1] : 0;
+}
+
+function computeTrendStructure(candles, interval = '5m', rawOptions) {
+  const opts = normalizeTrendOptions(rawOptions);
+  if (!opts.enabled || !Array.isArray(candles) || candles.length < opts.pivotLength * 2 + 2) {
+    return { events: [], current: [] };
+  }
+  const tf = TREND_TF_SECONDS[interval] ? interval : '5m';
+  const main = swingStructure(candles, opts.pivotLength);
+  const higher = (TREND_HIGHER_TF[tf] || []).map((name) => {
+    const frameCandles = aggregateCandles(candles, TREND_TF_SECONDS[name]);
+    return { name, candles: frameCandles, structure: swingStructure(frameCandles, opts.pivotLength) };
+  });
+
+  const events = main.events
+    .filter((event) => opts.showContinuation || event.change)
+    .slice(-opts.maxEvents)
+    .map((event) => {
+      const time = candles[event.index].time;
+      return {
+        dir: event.dir > 0 ? 'up' : 'down',
+        change: event.change,
+        level: event.level,
+        pivotTime: candles[event.pivotIndex].time,
+        time,
+        higher: higher.map((frame) => ({ tf: frame.name, trend: trendAt(frame, time) })),
+      };
+    });
+
+  const label = (value) => (value > 0 ? 'up' : value < 0 ? 'down' : 'none');
+  const current = [
+    { tf, trend: label(main.trend[main.trend.length - 1]) },
+    ...higher.map((frame) => ({ tf: frame.name, trend: label(frame.structure.trend[frame.structure.trend.length - 1]) })),
+  ];
+  return {
+    tf,
+    events: events.map((event) => ({ ...event, higher: event.higher.map((h) => ({ tf: h.tf, trend: label(h.trend) })) })),
+    current,
+  };
+}
+
+
+module.exports = { computeLevels, computeIndicators, computeRtZones, normalizeRtOptions, computeTrendStructure, formatPrice };
 

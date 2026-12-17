@@ -2247,3 +2247,10 @@ select {
 .rt-reset:hover {
   background: #363a45;
 }
+
+.tr-note {
+  margin: 10px 0;
+  color: #787b86;
+  font-size: 12px;
+  line-height: 1.45;
+}

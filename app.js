@@ -209,6 +209,7 @@ let hiddenPriceLevels = new Set();
 let suppressNextSignalSend = false;
 let drawingTools = null;
 let rtLayer = null;
+let trendLayer = null;
 let authHeartbeatTimer = null;
 let authState = {
   sessionId: window.localStorage.getItem('craziiSessionId') || '',
@@ -1232,6 +1233,7 @@ async function fetchServerIndicators(candles, dailyCandles) {
       hideAddSignals,
       hideDiamondSignals,
       rt: window.CraziiRt ? window.CraziiRt.serverOptions() : undefined,
+      trend: window.CraziiTrend ? window.CraziiTrend.serverOptions() : undefined,
     }),
   });
   const data = await response.json().catch(() => ({}));
@@ -1275,6 +1277,7 @@ async function renderComputed(candles, dailyCandles, shouldFit = false) {
 
   setMarkers(indicators.markers);
   rtLayer?.setZones(indicators.rtZones || []);
+  trendLayer?.setData(indicators.trend);
   updatePaneTitles(indicators);
   updateAnalysis(levels, indicators);
   renderSignalNotice(candles, indicators.markers, levels);
@@ -1365,6 +1368,8 @@ function initChart() {
   drawingTools?.destroy();
   rtLayer?.destroy();
   rtLayer = null;
+  trendLayer?.destroy();
+  trendLayer = null;
   drawingTools = null;
   if (chart) chart.remove();
   markerLayer?.remove();
@@ -1454,6 +1459,9 @@ function initChart() {
   }
   if (window.CraziiRt) {
     rtLayer = window.CraziiRt.createLayer({ chart, series: candleSeries });
+  }
+  if (window.CraziiTrend) {
+    trendLayer = window.CraziiTrend.createLayer({ chart, series: candleSeries, formatPrice });
   }
 
   ksiSeries = chart.addSeries(LightweightCharts.HistogramSeries, {
@@ -3110,6 +3118,14 @@ window.CraziiRt?.mountControls({
   panelHost: document.body,
 });
 window.CraziiRt?.onChange((settings, needsRecompute) => {
+  if (needsRecompute && currentCandles?.length) renderComputed(currentCandles, currentDailyCandles);
+});
+window.CraziiTrend?.mountControls({
+  buttonEl: document.querySelector('#trendToggleButton'),
+  settingsEl: document.querySelector('#trendSettingsButton'),
+  panelHost: document.body,
+});
+window.CraziiTrend?.onChange((settings, needsRecompute) => {
   if (needsRecompute && currentCandles?.length) renderComputed(currentCandles, currentDailyCandles);
 });
 
