@@ -2129,6 +2129,101 @@ async function postSignalToTelegram(db, marker, isBuy, entry) {
   console.log(`Telegram: sent KÈO ${reserved.number} ${signal.side}.`);
 }
 
+// Daily summary on Telegram, sent at 23:55-23:59 Vietnam time for that day's
+// signals (numbers restart from 1 the next day). A signal counts the pips of
+// the highest TP it reached; one stopped out before TP1 counts the SL. 1 giá
+// = 10 pip, like the TP/SL messages.
+let dailySummaryRunning = false;
+
+function signalPips(signal, level) {
+  const move = signal.isBuy ? Number(level) - Number(signal.entry) : Number(signal.entry) - Number(level);
+  return Math.round(move * 10);
+}
+
+function formatPips(pips) {
+  return `${pips > 0 ? '+' : ''}${pips} pip`;
+}
+
+async function buildDailySummary(db, dateKey) {
+  const snapshot = await db.collection(telegramSignalsCollectionName).where('signalDate', '==', dateKey).get();
+  const byNumber = new Map();
+  for (const document of snapshot.docs) {
+    const signal = document.data();
+    const number = Number(signal?.number);
+    if (!Number.isFinite(number) || number <= 0) continue;
+    // Prefer the server's own copy when a number was saved twice.
+    if (!byNumber.has(number) || signal.ownerId === SERVER_SIGNAL_OWNER_ID) byNumber.set(number, signal);
+  }
+  const signals = [...byNumber.values()].sort((a, b) => a.number - b.number);
+  if (!signals.length) return null;
+
+  let total = 0;
+  let wins = 0;
+  let losses = 0;
+  let running = 0;
+  const lines = signals.map((signal) => {
+    const hits = normalizeSignalTpHits(signal.tpHits);
+    const best = hits.at(-1);
+    const side = signal.isBuy || signal.side === 'BUY' ? 'BUY' : 'SELL';
+    signal.isBuy = side === 'BUY';
+    if (best) {
+      const pips = signalPips(signal, signal[best.toLowerCase()]);
+      total += pips;
+      wins += 1;
+      // Highest TP reached; a trade that came back after a TP is still a win.
+      const note = signal.closed ? '' : ' (đang chạy)';
+      return `Kèo ${signal.number} · ${side} · ✅ ${best} · ${formatPips(pips)}${note}`;
+    }
+    if (signal.closed && signal.closeResult === 'SL') {
+      const pips = signalPips(signal, signal.originalSl ?? signal.sl);
+      total += pips;
+      losses += 1;
+      return `Kèo ${signal.number} · ${side} · ❌ SL · ${formatPips(pips)}`;
+    }
+    if (signal.closed) return `Kèo ${signal.number} · ${side} · 🟡 Hòa vốn · 0 pip`;
+    running += 1;
+    return `Kèo ${signal.number} · ${side} · ⏳ Đang chạy`;
+  });
+  const [year, month, day] = dateKey.split('-');
+  return [
+    `📊 TỔNG KẾT KÈO NGÀY ${day}/${month}/${year}`,
+    '',
+    ...lines,
+    '',
+    `Tổng: ${signals.length} kèo · ${wins} thắng · ${losses} thua${running ? ` · ${running} đang chạy` : ''}`,
+    `Tổng pip: ${formatPips(total)}`,
+  ].join('\n');
+}
+
+async function sendDailySummaryIfDue() {
+  if (dailySummaryRunning) return;
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: signalNumberTimeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date());
+  const hour = Number(parts.find((part) => part.type === 'hour')?.value);
+  const minute = Number(parts.find((part) => part.type === 'minute')?.value);
+  const testMode = process.env.SIGNAL_SUMMARY_TEST === '1';
+  if (!testMode && !(hour === 23 && minute >= 55)) return;
+  const db = getFirestore();
+  if (!db) return;
+  dailySummaryRunning = true;
+  try {
+    const dateKey = currentSignalNumberDateKey();
+    const doneRef = runtimeDoc(`dailySignalSummary_${dateKey}`);
+    if (!testMode && (await doneRef.get()).exists) return;
+    const text = await buildDailySummary(db, dateKey);
+    if (text) {
+      if (testMode) console.log(text);
+      await deliverTelegramText(text, `summary:${dateKey}`);
+    }
+    await doneRef.set({ dateKey, sentAt: nowIso(), empty: !text }, { merge: true });
+  } catch (error) {
+    console.warn(`Daily summary failed: ${error.message}`);
+  } finally {
+    dailySummaryRunning = false;
+  }
+}
+
 async function signalAlertRecipients(db) {
   const snapshot = await db.collection(signalAlertPrefsCollectionName).where('enabled', '==', true).get();
   if (snapshot.empty) return [];
@@ -3056,4 +3151,5 @@ server.listen(port, host, () => {
   loadPriceAlerts();
   ensureWebPushKeys();
   setInterval(scanForNewSignal, 5000);
+  setInterval(sendDailySummaryIfDue, 30000);
 });
