@@ -4,14 +4,14 @@
 (function () {
   'use strict';
 
-  const STORAGE_KEY = 'craziiTrendSettings.v1';
+  const STORAGE_KEY = 'craziiTrendSettings.v2';
   const DEFAULTS = {
     enabled: true,
     pivotLength: 3,
-    showContinuation: true,
-    maxEvents: 6,
+    showContinuation: false,
+    maxEvents: 1,
     showLabel: true,
-    showBadge: true,
+    showBadge: false,
     colorUp: '#089981',
     colorDown: '#f23645',
   };
@@ -167,36 +167,23 @@
           if (!settings.enabled) return;
           target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
             ctx.save();
-            const events = data.events || [];
-            events.forEach((event, i) => {
-              const latest = i === events.length - 1;
+            // Like Nosd: only the latest break, with its label.
+            const events = (data.events || []).slice(-1);
+            events.forEach((event) => {
               const x1 = timeToX(event.pivotTime);
               const x2 = timeToX(event.time);
               const y = series.priceToCoordinate(event.level);
               if (x1 === null || x2 === null || y === null) return;
               if (Math.max(x1, x2) < 0 || Math.min(x1, x2) > mediaSize.width) return;
               const color = event.dir === 'up' ? settings.colorUp : settings.colorDown;
-              ctx.globalAlpha = latest ? 1 : 0.5;
               ctx.strokeStyle = color;
-              ctx.lineWidth = latest ? 1.5 : 1;
-              ctx.setLineDash(event.change ? [] : [4, 3]);
+              ctx.lineWidth = 1.5;
               ctx.beginPath();
               ctx.moveTo(x1, Math.round(y) + 0.5);
               ctx.lineTo(x2, Math.round(y) + 0.5);
               ctx.stroke();
-              ctx.setLineDash([]);
-              if (settings.showLabel) {
-                if (latest) drawLabel(ctx, event, (x1 + x2) / 2, y, color, mediaSize);
-                else {
-                  ctx.font = '600 10px Inter, Arial, sans-serif';
-                  ctx.fillStyle = color;
-                  ctx.textAlign = 'center';
-                  ctx.textBaseline = event.dir === 'up' ? 'bottom' : 'top';
-                  ctx.fillText(event.change ? (event.dir === 'up' ? 'CHoCH ▲' : 'CHoCH ▼') : 'BOS', (x1 + x2) / 2, y + (event.dir === 'up' ? -3 : 3));
-                }
-              }
+              if (settings.showLabel) drawLabel(ctx, event, (x1 + x2) / 2, y, color, mediaSize);
             });
-            ctx.globalAlpha = 1;
             if (settings.showBadge) drawBadge(ctx);
             ctx.restore();
           });
@@ -262,8 +249,7 @@
       <div class="rt-body">
         <label class="rt-row rt-check rt-main"><input type="checkbox" data-tr="enabled"><span>Bật chỉ báo Xu hướng</span></label>
         <label class="rt-row"><span>Số nến mỗi bên để xác nhận đỉnh / đáy</span><input type="number" min="1" max="20" data-tr="pivotLength"></label>
-        <label class="rt-row rt-check"><input type="checkbox" data-tr="showContinuation"><span>Hiện cả lần phá tiếp diễn xu hướng (BOS), không chỉ lần đổi xu hướng</span></label>
-        <label class="rt-row"><span>Số lần phá gần nhất được vẽ</span><input type="number" min="1" max="50" data-tr="maxEvents"></label>
+        <label class="rt-row rt-check"><input type="checkbox" data-tr="showContinuation"><span>Tính cả lần phá tiếp diễn xu hướng (mặc định chỉ hiện lần phá làm đổi xu hướng)</span></label>
         <label class="rt-row rt-check"><input type="checkbox" data-tr="showLabel"><span>Hiện nhãn thuận / ngược khung lớn</span></label>
         <label class="rt-row rt-check"><input type="checkbox" data-tr="showBadge"><span>Hiện ô xu hướng các khung ở góc chart</span></label>
         <div class="rt-row"><span>Màu tăng · giảm</span><span class="rt-colors">
