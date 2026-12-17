@@ -202,7 +202,7 @@
     const bar = (i) => (i === upto ? formingCandle(candles[i], frac) : candles[i]);
 
     // Grid + price axis.
-    ctx.font = '11px Inter, Arial, sans-serif';
+    ctx.font = '11px "Be Vietnam Pro", "Segoe UI", Arial, sans-serif';
     ctx.textBaseline = 'middle';
     const stepP = niceStep((hi - lo) / 5);
     for (let p = Math.ceil(lo / stepP) * stepP; p <= hi; p += stepP) {
@@ -239,7 +239,7 @@
       ctx.stroke();
       ctx.fillStyle = '#787b86';
       ctx.textAlign = 'left';
-      ctx.font = '10px Inter, Arial, sans-serif';
+      ctx.font = '10px "Be Vietnam Pro", "Segoe UI", Arial, sans-serif';
       ctx.fillText('Vol', width - axisW + 6, vy0 - volH / 2);
       const volMarks = marks.filter((m) => m.type === 'vol');
       for (let i = from; i <= upto && i <= last; i += 1) {
@@ -264,7 +264,7 @@
         sketchPath(ctx, rectPoints(x0, y0, bodyW + 6, hgt + 3), t, m.i);
         if (m.label) label(ctx, m.label, x(m.i), y0 - 9, color, 'center', 'middle', clamp01((t - 0.5) * 2));
       }
-      ctx.font = '11px Inter, Arial, sans-serif';
+      ctx.font = '11px "Be Vietnam Pro", "Segoe UI", Arial, sans-serif';
     }
 
     // Zones under the candles.
@@ -329,7 +329,7 @@
       ctx.fillRect(width - axisW, yy - 9, axisW, 18);
       ctx.fillStyle = '#fff';
       ctx.textAlign = 'left';
-      ctx.font = '600 11px Inter, Arial, sans-serif';
+      ctx.font = '600 11px "Be Vietnam Pro", "Segoe UI", Arial, sans-serif';
       ctx.fillText(c[3].toFixed(2), width - axisW + 4, yy);
     }
 
@@ -355,7 +355,7 @@
     if (!text || alpha <= 0) return;
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.font = '600 11px Inter, Arial, sans-serif';
+    ctx.font = '600 11px "Be Vietnam Pro", "Segoe UI", Arial, sans-serif';
     ctx.textAlign = align;
     ctx.textBaseline = base;
     const w = ctx.measureText(text).width;
@@ -454,7 +454,7 @@
       ctx.fillStyle = m.color;
       ctx.fillRect(right, yy - 8, axisW, 16);
       ctx.fillStyle = '#131722';
-      ctx.font = '600 10px Inter, Arial, sans-serif';
+      ctx.font = '600 10px "Be Vietnam Pro", "Segoe UI", Arial, sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(m.price.toFixed(2), right + 4, yy + 1);
@@ -694,15 +694,15 @@
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = '#f0b90b';
-        ctx.font = '700 12px Inter, Arial, sans-serif';
+        ctx.font = '700 12px "Be Vietnam Pro", "Segoe UI", Arial, sans-serif';
         ctx.fillText(`BÀI ${info.no} · KIM CHỈ VÀNG`, cx, h / 2 - 46 + rise);
         ctx.fillStyle = '#fff';
-        ctx.font = `800 ${w < 420 ? 20 : 26}px Inter, Arial, sans-serif`;
+        ctx.font = `800 ${w < 420 ? 20 : 26}px "Be Vietnam Pro", "Segoe UI", Arial, sans-serif`;
         const lines = wrapLines(ctx, info.title, w - 48).slice(0, 2);
         lines.forEach((line, n) => ctx.fillText(line, cx, h / 2 - 12 + n * 30 + rise));
         const afterTitle = h / 2 - 12 + (lines.length - 1) * 30;
         ctx.fillStyle = '#b2b5be';
-        ctx.font = '500 13px Inter, Arial, sans-serif';
+        ctx.font = '500 13px "Be Vietnam Pro", "Segoe UI", Arial, sans-serif';
         ctx.fillText(info.subtitle || '', cx, afterTitle + 30 + rise);
         // A gold stroke sketched under the title.
         ctx.strokeStyle = '#f0b90b';
@@ -727,10 +727,10 @@
         ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
         ctx.fillStyle = '#f0b90b';
-        ctx.font = '700 12px Inter, Arial, sans-serif';
+        ctx.font = '700 12px "Be Vietnam Pro", "Segoe UI", Arial, sans-serif';
         ctx.fillText('TÓM TẮT BÀI HỌC', pad, yy);
         yy += 24;
-        ctx.font = `600 ${w < 420 ? 13 : 15}px Inter, Arial, sans-serif`;
+        ctx.font = `600 ${w < 420 ? 13 : 15}px "Be Vietnam Pro", "Segoe UI", Arial, sans-serif`;
         const lineH = w < 420 ? 19 : 22;
         (info.summary || []).forEach((item, n) => {
           const show = clamp01(((now - p.phaseStart) - 300 - n * 350) / 500);
@@ -745,7 +745,7 @@
         });
         ctx.globalAlpha = t;
         ctx.fillStyle = '#787b86';
-        ctx.font = '500 12px Inter, Arial, sans-serif';
+        ctx.font = '500 12px "Be Vietnam Pro", "Segoe UI", Arial, sans-serif';
         ctx.fillText('Bấm ↻ để xem lại · Kéo xuống làm checklist và câu hỏi', pad, h - 30);
         ctx.restore();
       };

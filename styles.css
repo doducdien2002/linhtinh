@@ -3,6 +3,7 @@
 }
 
 :root {
+  --font-ui: 'Be Vietnam Pro', 'Segoe UI', Roboto, Arial, sans-serif;
   --bg-page: #e9edf3;
   --surface: rgba(255, 255, 255, 0.92);
   --surface-strong: #ffffff;
@@ -29,7 +30,7 @@ body {
     repeating-linear-gradient(135deg, rgba(15, 23, 42, 0.035) 0 1px, transparent 1px 18px),
     var(--bg-page);
   color: var(--ink);
-  font-family: Inter, Arial, sans-serif;
+  font-family: var(--font-ui);
 }
 
 body {
@@ -90,7 +91,7 @@ body.auth-locked .app-shell {
 }
 
 .symbol-title strong {
-  font-weight: 900;
+  font-weight: 800;
   text-shadow: 0 1px 0 rgba(255, 255, 255, 0.72);
 }
 
@@ -103,7 +104,7 @@ body.auth-locked .app-shell {
   appearance: none;
   background: #f5f6f8;
   color: #111827;
-  font: 800 15px/1 Arial, sans-serif;
+  font: 800 15px/1 var(--font-ui);
   cursor: pointer;
   border-radius: 5px;
 }
@@ -115,7 +116,7 @@ body.auth-locked .app-shell {
   top: 9px;
   color: #6b7280;
   font-size: 14px;
-  font-weight: 900;
+  font-weight: 800;
   pointer-events: none;
 }
 
@@ -151,7 +152,7 @@ body.auth-locked .app-shell {
   content: attr(data-mark);
   position: absolute;
   color: #4b3100;
-  font: 900 10px/1 Arial, sans-serif;
+  font: 800 10px/1 var(--font-ui);
   text-shadow: 0 1px 0 rgba(255, 255, 255, 0.5);
 }
 
@@ -219,7 +220,7 @@ body.auth-locked .app-shell {
   overflow: hidden;
   color: var(--ink);
   font-size: 12px;
-  font-weight: 900;
+  font-weight: 800;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -232,7 +233,7 @@ body.auth-locked .app-shell {
   color: var(--ink);
   padding: 0 10px;
   font-size: 11px;
-  font-weight: 900;
+  font-weight: 800;
   cursor: pointer;
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
   transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
@@ -257,7 +258,7 @@ body.auth-locked .app-shell {
   border-radius: 5px;
   background: transparent;
   color: #4b5563;
-  font: 700 12px/1 Arial, sans-serif;
+  font: 700 12px/1 var(--font-ui);
   cursor: pointer;
   outline: none;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.76);
@@ -336,7 +337,7 @@ body.auth-locked .app-shell {
   gap: 8px;
   min-height: 26px;
   color: #0f172a;
-  font: 800 12px/1.2 Arial, sans-serif;
+  font: 800 12px/1.2 var(--font-ui);
   cursor: pointer;
   user-select: none;
 }
@@ -462,7 +463,7 @@ body > #advancedControlsPanel:not(.hidden) {
   background: linear-gradient(180deg, #eef7ef, #dff3e6);
   color: #14532d;
   font-size: 11px;
-  font-weight: 900;
+  font-weight: 800;
   white-space: nowrap;
 }
 
@@ -501,7 +502,7 @@ body > #advancedControlsPanel:not(.hidden) {
   background: linear-gradient(135deg, #047336, #08a045);
   color: #ffffff;
   font-size: 11px;
-  font-weight: 900;
+  font-weight: 800;
   white-space: nowrap;
 }
 
@@ -535,7 +536,7 @@ body > #advancedControlsPanel:not(.hidden) {
   background: #ffffff;
   color: #0f172a;
   font-size: 12px;
-  font-weight: 900;
+  font-weight: 800;
   cursor: pointer;
 }
 
@@ -573,7 +574,7 @@ body > #advancedControlsPanel:not(.hidden) {
   background: linear-gradient(135deg, #047336, #08a045);
   color: #ffffff;
   font-size: 11px;
-  font-weight: 900;
+  font-weight: 800;
   white-space: nowrap;
 }
 
@@ -595,7 +596,7 @@ body > #advancedControlsPanel:not(.hidden) {
   background: #ffffff;
   color: #0f172a;
   font-size: 11px;
-  font-weight: 900;
+  font-weight: 800;
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
@@ -663,7 +664,7 @@ select {
   transform: translateY(-50%);
   border-radius: 2px;
   color: #05070b;
-  font-family: Arial, sans-serif;
+  font-family: var(--font-ui);
   font-size: 12px;
   font-weight: 700;
   line-height: 14px;
@@ -769,9 +770,9 @@ select {
   gap: 2px;
   min-width: 28px;
   color: #00b300;
-  font-family: Arial, sans-serif;
+  font-family: var(--font-ui);
   font-size: 10px;
-  font-weight: 900;
+  font-weight: 800;
   line-height: 1;
   white-space: nowrap;
   text-shadow: 0 1px 1px #000000, 0 0 5px rgba(0, 179, 0, 0.65);
@@ -797,9 +798,9 @@ select {
   gap: 2px;
   min-width: 32px;
   color: #ff2d15;
-  font-family: Arial, sans-serif;
+  font-family: var(--font-ui);
   font-size: 10px;
-  font-weight: 900;
+  font-weight: 800;
   line-height: 1;
   white-space: nowrap;
   text-shadow: 0 1px 1px #000000, 0 0 5px rgba(255, 45, 21, 0.65);
@@ -842,7 +843,7 @@ select {
   left: 50%;
   transform: translate(-50%, -50%);
   font-size: clamp(42px, 7vw, 92px);
-  font-weight: 900;
+  font-weight: 800;
   line-height: 1;
   white-space: nowrap;
 }
@@ -853,10 +854,10 @@ select {
 
 .watermark::before,
 .watermark::after {
-  content: "KIM CHI VANG";
+  content: "KIM CHỈ VÀNG";
   position: absolute;
   color: rgba(205, 170, 85, 0.62);
-  font-weight: 900;
+  font-weight: 800;
   line-height: 1;
 }
 
@@ -986,7 +987,7 @@ select {
   min-width: 0;
   color: #ffffff;
   font-size: 13px;
-  font-weight: 900;
+  font-weight: 800;
   letter-spacing: 0;
 }
 
@@ -1010,7 +1011,7 @@ select {
   color: #111827;
   padding: 0 10px;
   font-size: 11px;
-  font-weight: 900;
+  font-weight: 800;
   cursor: pointer;
   transition: transform 140ms ease, box-shadow 140ms ease, background 140ms ease, color 140ms ease, border-color 140ms ease;
 }
@@ -1138,7 +1139,7 @@ select {
   background: #101827;
   color: #facc15;
   font-size: 14px;
-  font-weight: 900;
+  font-weight: 800;
   box-shadow: inset 0 0 0 1px rgba(250, 204, 21, 0.34);
 }
 
@@ -1150,7 +1151,7 @@ select {
 .login-brand strong {
   color: #0f172a;
   font-size: 14px;
-  font-weight: 900;
+  font-weight: 800;
 }
 
 .login-brand small {
@@ -1165,7 +1166,7 @@ select {
   margin-top: 4px;
   color: #b45309;
   font-size: 12px;
-  font-weight: 900;
+  font-weight: 800;
   letter-spacing: 0;
 }
 
@@ -1189,7 +1190,7 @@ select {
   gap: 7px;
   color: #334155;
   font-size: 12px;
-  font-weight: 900;
+  font-weight: 800;
 }
 
 .login-panel input,
@@ -1202,7 +1203,7 @@ select {
   background: #f8fafc;
   color: #0f172a;
   padding: 0 12px;
-  font: 800 13px/1 Arial, sans-serif;
+  font: 800 13px/1 var(--font-ui);
   outline: none;
   transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
 }
@@ -1227,7 +1228,7 @@ select {
   color: #ffffff;
   padding: 0 12px;
   font-size: 12px;
-  font-weight: 900;
+  font-weight: 800;
   cursor: pointer;
   transition: transform 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
 }
@@ -1259,7 +1260,7 @@ select {
   min-height: 18px;
   color: #b91c1c;
   font-size: 12px;
-  font-weight: 900;
+  font-weight: 800;
   line-height: 1.35;
 }
 
@@ -1325,7 +1326,7 @@ select {
   display: block;
   color: #0f172a;
   font-size: 19px;
-  font-weight: 900;
+  font-weight: 800;
 }
 
 .admin-head span {
@@ -2683,7 +2684,7 @@ select {
   background: #1e222d;
   border: 1px solid #2a2e39;
   border-radius: 8px;
-  font: 800 15px/1 Inter, Arial, sans-serif;
+  font: 800 15px/1 var(--font-ui);
   letter-spacing: 0.01em;
   transition: background 140ms ease, border-color 140ms ease;
 }
@@ -2709,7 +2710,7 @@ select {
   background: transparent;
   border: 1px solid transparent;
   border-radius: 7px;
-  font: 700 12px/1 Inter, Arial, sans-serif;
+  font: 700 12px/1 var(--font-ui);
   box-shadow: none;
 }
 
@@ -2741,7 +2742,7 @@ select {
   background: #1e222d;
   border: 1px solid #2a2e39;
   border-radius: 999px;
-  font: 700 12px/1 Inter, Arial, sans-serif;
+  font: 700 12px/1 var(--font-ui);
 }
 
 .toolbar .signal-filter-button:hover,
@@ -2765,7 +2766,7 @@ select {
 .toolbar .rt-toggle,
 .toolbar .rt-gear {
   color: #b2b5be;
-  font-family: Inter, Arial, sans-serif;
+  font-family: var(--font-ui);
   font-size: 12px;
 }
 
@@ -3122,7 +3123,7 @@ body.m-layout .m-sheet.hidden {
   background: #2a2e39;
   border: 1px solid #363a45;
   border-radius: 999px;
-  font: 700 13px/1 Inter, Arial, sans-serif;
+  font: 700 13px/1 var(--font-ui);
 }
 
 .m-sheet .signal-filter-menu {
@@ -3399,7 +3400,7 @@ body.m-layout .tr-table[data-pos='tr'] {
   border-radius: 7px;
   background: transparent;
   color: #b2b5be;
-  font: 700 12px/1 Inter, Arial, sans-serif;
+  font: 700 12px/1 var(--font-ui);
   cursor: pointer;
 }
 
@@ -3444,7 +3445,7 @@ body.m-layout .tr-table[data-pos='tr'] {
 .tf-group-title {
   padding: 6px 4px 4px;
   color: #787b86;
-  font: 600 11px/1 Inter, Arial, sans-serif;
+  font: 600 11px/1 var(--font-ui);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -3461,7 +3462,7 @@ body.m-layout .tr-table[data-pos='tr'] {
   border-radius: 6px;
   background: #2a2e39;
   color: #d1d4dc;
-  font: 700 12px/1 Inter, Arial, sans-serif;
+  font: 700 12px/1 var(--font-ui);
   cursor: pointer;
 }
 
@@ -3508,7 +3509,7 @@ body.m-layout .timeframe-more-button {
   border-radius: 999px;
   background: rgba(240, 185, 11, 0.12);
   color: #f0b90b;
-  font: 800 12px/1 Inter, Arial, sans-serif;
+  font: 800 12px/1 var(--font-ui);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -3525,7 +3526,7 @@ body.learn-open { overflow: hidden; }
   flex-direction: column;
   background: #0f131c;
   color: #d1d4dc;
-  font: 14px/1.6 Inter, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  font: 14px/1.6 var(--font-ui);
 }
 .learn-panel[hidden] { display: none; }
 .learn-top {
@@ -3545,7 +3546,7 @@ body.learn-open { overflow: hidden; }
   border-radius: 8px;
   background: #f0b90b;
   color: #131722;
-  font-weight: 900;
+  font-weight: 800;
   font-size: 13px;
 }
 .learn-head-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
@@ -3711,7 +3712,7 @@ body.learn-open { overflow: hidden; }
   border-radius: 7px;
   background: #2a2e39;
   color: #fff;
-  font: 700 13px/1 Inter, Arial, sans-serif;
+  font: 700 13px/1 var(--font-ui);
   cursor: pointer;
 }
 .lv-controls [data-lv="play"] { background: #f0b90b; color: #131722; min-width: 44px; }
@@ -3770,7 +3771,7 @@ body.learn-open { overflow: hidden; }
 }
 .lv-controls .lv-tick.done { background: #8a6d0b; }
 .lv-controls .lv-tick.active { background: #f0b90b; transform: scale(1.25); }
-.lv-count { color: #787b86; font: 600 12px Inter, Arial, sans-serif; min-width: 34px; text-align: center; }
+.lv-count { color: #787b86; font: 600 12px var(--font-ui); min-width: 34px; text-align: center; }
 .learn-video:fullscreen { display: flex; flex-direction: column; background: #131722; }
 .learn-video:fullscreen .lv-stage { flex: 1; height: auto; }
 .learn-video:fullscreen .lv-caption { font-size: 18px; }
@@ -3808,7 +3809,7 @@ body.learn-open { overflow: hidden; }
   border-radius: 8px;
   background: #1e222d;
   color: #fff;
-  font: 800 14px/1 Inter, Arial, sans-serif;
+  font: 800 14px/1 var(--font-ui);
   cursor: pointer;
 }
 .lq-actions .buy:hover { border-color: #26a69a; color: #26a69a; }
@@ -3851,7 +3852,7 @@ body.learn-open { overflow: hidden; }
   border-radius: 8px;
   background: #1e222d;
   color: #fff;
-  font: 700 13px/1 Inter, Arial, sans-serif;
+  font: 700 13px/1 var(--font-ui);
   cursor: pointer;
 }
 .learn-nav button:hover { border-color: #f0b90b; }
@@ -3870,3 +3871,1151 @@ body.learn-open { overflow: hidden; }
 /* Toolbar items keep their labels on one line; the toolbar scrolls instead. */
 .toolbar .rt-control,
 .toolbar button { flex-shrink: 0; white-space: nowrap; }
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+/* ==================================================================
+   UI refresh (2026-12-18): one dark theme for every panel, a proper
+   symbol chevron, a toolbar that never pushes the page wider than
+   the screen, and Vietnamese-safe type.
+   ================================================================== */
+:root {
+  --ui-bg: #0f131c;
+  --ui-card: #151a24;
+  --ui-raised: #1c2230;
+  --ui-input: #111620;
+  --ui-line: #2a3140;
+  --ui-line-strong: #3a4357;
+  --ui-ink: #e8eaf0;
+  --ui-muted: #8b93a7;
+  --ui-gold: #f0b90b;
+  --ui-gold-ink: #1a1405;
+  --ui-green: #0ecb81;
+  --ui-red: #f6465d;
+  --ui-focus: 0 0 0 3px rgba(240, 185, 11, 0.22);
+}
+
+/* ---------- toolbar ---------- */
+.toolbar {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.toolbar .chart-actions {
+  min-width: 0;
+  flex: 1 1 auto;
+  justify-content: safe center;
+  overflow-x: auto;
+  overflow-y: visible;
+  scrollbar-width: none;
+}
+
+.toolbar .chart-actions::-webkit-scrollbar {
+  display: none;
+}
+
+/* the drop-down menus of the toolbar must not be clipped by the scroller */
+.toolbar .chart-actions:has(.timeframe-menu:not([hidden])),
+.toolbar .chart-actions:has(.signal-filter-menu:not(.hidden)) {
+  overflow: visible;
+}
+
+.toolbar .account-actions {
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+@media (max-width: 1600px) {
+  .toolbar .icon-button[data-action="fit"],
+  .toolbar .icon-button[data-action="zoom-out"],
+  .toolbar .icon-button[data-action="zoom-in"] {
+    display: none;
+  }
+}
+
+@media (max-width: 1440px) {
+  .toolbar .symbol-title {
+    flex-basis: auto;
+    min-width: 0;
+  }
+
+  .toolbar .account-name {
+    display: none;
+  }
+
+  .toolbar .chart-actions {
+    gap: 4px;
+  }
+
+  .toolbar .chart-actions .timeframe-button {
+    min-width: 32px;
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  .toolbar .signal-filter-button {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+}
+
+/* symbol picker: a drawn chevron instead of a font glyph */
+.toolbar .symbol-title::after,
+.symbol-title::after {
+  content: none;
+}
+
+.toolbar .symbol-selector,
+.toolbar .symbol-selector:hover {
+  padding-right: 30px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%23868ea0' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 12px;
+}
+
+/* ---------- chart brand marks ---------- */
+.watermark::before {
+  content: none;
+}
+
+@media (min-width: 901px) {
+  .watermark::after {
+    left: 86px;
+    opacity: 0.75;
+  }
+}
+
+/* ---------- login ---------- */
+.auth-screen {
+  background:
+    radial-gradient(900px 500px at 50% -10%, rgba(240, 185, 11, 0.12), transparent 60%),
+    linear-gradient(180deg, rgba(10, 13, 20, 0.92), rgba(10, 13, 20, 0.96));
+}
+
+.login-panel {
+  gap: 14px;
+  padding: 30px 28px 26px;
+  border: 1px solid var(--ui-line);
+  border-radius: 16px;
+  background: linear-gradient(180deg, #171c27, #121722);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.login-logo {
+  background: linear-gradient(135deg, #f7cf3d, #e0a100);
+  color: var(--ui-gold-ink);
+  box-shadow: 0 6px 18px rgba(240, 185, 11, 0.28);
+}
+
+.login-brand strong {
+  color: var(--ui-ink);
+  font-size: 15px;
+  letter-spacing: 0.02em;
+}
+
+.login-brand small {
+  color: var(--ui-muted);
+  font-weight: 500;
+}
+
+.login-eyebrow {
+  display: none;
+}
+
+.login-panel h1 {
+  margin-top: 4px;
+  color: var(--ui-ink);
+  font-size: 26px;
+  font-weight: 700;
+}
+
+.login-panel p {
+  color: var(--ui-muted);
+  font-weight: 400;
+}
+
+.login-panel label {
+  color: #c3c8d4;
+  font-weight: 600;
+}
+
+.login-panel input {
+  height: 44px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-input);
+  color: var(--ui-ink);
+  font: 500 14px/1 var(--font-ui);
+}
+
+.login-panel input::placeholder {
+  color: #5d6578;
+}
+
+.login-panel input:focus {
+  border-color: var(--ui-gold);
+  background: var(--ui-input);
+  box-shadow: var(--ui-focus);
+}
+
+.auth-mode-tabs {
+  background: var(--ui-input);
+  border: 1px solid var(--ui-line);
+}
+
+.login-panel .auth-mode-tabs button {
+  color: var(--ui-muted);
+  font-weight: 600;
+}
+
+.login-panel .auth-mode-tabs button:hover {
+  color: var(--ui-ink);
+}
+
+.login-panel .auth-mode-tabs button.active {
+  color: var(--ui-ink);
+  background: var(--ui-raised);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.login-panel > button[type="submit"],
+.login-panel #loginButton {
+  height: 46px;
+  border: 0;
+  background: linear-gradient(135deg, #f7cf3d, #e9a800);
+  color: var(--ui-gold-ink);
+  font-size: 14px;
+  font-weight: 700;
+  box-shadow: 0 10px 26px rgba(240, 185, 11, 0.22);
+}
+
+.login-error:empty {
+  display: none;
+}
+
+.login-error {
+  color: #ff8a9a;
+}
+
+.login-info {
+  color: #f6d77a;
+  background: rgba(240, 185, 11, 0.08);
+  border-color: rgba(240, 185, 11, 0.3);
+}
+
+.login-divider {
+  color: var(--ui-muted);
+}
+
+.login-divider::before,
+.login-divider::after {
+  background: var(--ui-line);
+}
+
+.google-login small {
+  color: var(--ui-muted);
+}
+
+.session-kick > div {
+  border: 1px solid rgba(246, 70, 93, 0.35);
+  border-radius: 14px;
+  background: var(--ui-card);
+  color: var(--ui-ink);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
+}
+
+.session-kick p {
+  color: var(--ui-muted);
+  font-weight: 500;
+}
+
+.session-kick button {
+  border: 0;
+  background: linear-gradient(135deg, #f7cf3d, #e9a800);
+  color: var(--ui-gold-ink);
+}
+
+/* ---------- account admin ---------- */
+.admin-dialog {
+  border: 1px solid var(--ui-line);
+  border-radius: 16px;
+  background: linear-gradient(180deg, #171c27, #121722);
+  color: var(--ui-ink);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
+}
+
+.admin-head strong {
+  color: var(--ui-ink);
+  font-weight: 700;
+}
+
+.admin-head span {
+  color: var(--ui-muted);
+  font-weight: 400;
+}
+
+.admin-dialog .admin-head button,
+.admin-dialog .admin-user-actions button,
+.admin-dialog .admin-device-actions button {
+  height: 34px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-raised);
+  color: var(--ui-ink);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.admin-dialog .admin-head button:hover,
+.admin-dialog .admin-user-actions button:hover,
+.admin-dialog .admin-device-actions button:hover {
+  border-color: var(--ui-line-strong);
+  background: #252c3c;
+}
+
+.admin-dialog .admin-user-actions button.danger {
+  border-color: rgba(246, 70, 93, 0.45);
+  background: rgba(246, 70, 93, 0.1);
+  color: #ff8a9a;
+}
+
+.admin-dialog .admin-user-actions button.approve {
+  border-color: transparent;
+  background: var(--ui-green);
+  color: #04140d;
+}
+
+.admin-dialog .create-user-form {
+  border: 1px solid var(--ui-line);
+  background: var(--ui-card);
+}
+
+.admin-dialog .create-user-form input,
+.admin-dialog .create-user-form select {
+  border: 1px solid var(--ui-line);
+  background: var(--ui-input);
+  color: var(--ui-ink);
+  font: 500 13px/1 var(--font-ui);
+}
+
+.admin-dialog .create-user-form input::placeholder {
+  color: #5d6578;
+}
+
+.admin-dialog .create-user-form input:focus,
+.admin-dialog .create-user-form select:focus {
+  border-color: var(--ui-gold);
+  background: var(--ui-input);
+  box-shadow: var(--ui-focus);
+}
+
+.admin-dialog .create-user-form button {
+  border: 0;
+  background: linear-gradient(135deg, #f7cf3d, #e9a800);
+  color: var(--ui-gold-ink);
+  font-weight: 700;
+}
+
+.admin-dialog .admin-user-row,
+.admin-dialog .admin-device-row,
+.admin-dialog .admin-pending-row {
+  border: 1px solid var(--ui-line);
+  background: var(--ui-card);
+  box-shadow: none;
+}
+
+.admin-dialog .admin-user-row strong,
+.admin-dialog .admin-pending-row strong {
+  color: var(--ui-ink);
+}
+
+.admin-dialog .admin-user-row span,
+.admin-dialog .admin-user-row small,
+.admin-dialog .admin-pending-row span,
+.admin-dialog .admin-pending-row small {
+  color: var(--ui-muted);
+}
+
+.admin-dialog .admin-pending {
+  border-color: rgba(240, 185, 11, 0.3);
+  background: rgba(240, 185, 11, 0.06);
+}
+
+.admin-dialog .admin-pending > strong {
+  color: #f6d77a;
+}
+
+.admin-dialog .admin-error {
+  color: #ff8a9a;
+}
+
+.admin-dialog .admin-error:empty {
+  display: none;
+}
+
+.admin-tabs .admin-tab-button {
+  border-color: var(--ui-line);
+  background: transparent;
+  color: var(--ui-muted);
+  font-weight: 600;
+}
+
+.admin-tabs .admin-tab-button.admin-tab-active {
+  border-color: var(--ui-line-strong);
+  background: var(--ui-raised);
+  color: var(--ui-ink);
+}
+
+/* ---------- chart settings panel (moved to <body> when opened) ---------- */
+#advancedControlsPanel {
+  border: 1px solid var(--ui-line);
+  border-radius: 12px;
+  background: rgba(21, 26, 36, 0.98);
+  color: var(--ui-ink);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+#advancedControlsPanel input,
+#advancedControlsPanel select {
+  border: 1px solid var(--ui-line);
+  background: var(--ui-input);
+  color: var(--ui-ink);
+  box-shadow: none;
+}
+
+#advancedControlsPanel input:focus,
+#advancedControlsPanel select:focus {
+  border-color: var(--ui-gold);
+  box-shadow: var(--ui-focus);
+}
+
+#advancedControlsPanel .market-feed-control,
+#advancedControlsPanel .op-adjust-control {
+  border: 1px solid var(--ui-line);
+  background: var(--ui-input);
+  box-shadow: none;
+}
+
+#advancedControlsPanel .market-feed-control span,
+#advancedControlsPanel .op-adjust-control span,
+#advancedControlsPanel .level-visibility-control > span {
+  background: var(--ui-raised);
+  color: var(--ui-gold);
+  font-weight: 700;
+}
+
+#advancedControlsPanel .market-feed-control #sourceSelect,
+#advancedControlsPanel .op-adjust-control #opOffsetInput,
+#advancedControlsPanel .token-control input {
+  border: 0;
+  background: transparent;
+  color: var(--ui-ink);
+  box-shadow: none;
+}
+
+#advancedControlsPanel .token-control {
+  min-width: 220px;
+}
+
+#advancedControlsPanel .token-control input {
+  width: 100%;
+  height: 32px;
+  font-weight: 500;
+}
+
+#advancedControlsPanel .op-reset-button {
+  border: 1px solid var(--ui-line);
+  background: var(--ui-raised);
+  color: var(--ui-ink);
+}
+
+#advancedControlsPanel .level-visibility-control {
+  border: 1px solid var(--ui-line);
+  background: var(--ui-card);
+}
+
+#advancedControlsPanel .level-visibility-grid label {
+  border: 1px solid var(--ui-line);
+  background: var(--ui-input);
+  color: #c3c8d4;
+  font-weight: 600;
+}
+
+#advancedControlsPanel .level-visibility-grid label:has(input:checked) {
+  border-color: rgba(240, 185, 11, 0.55);
+  color: var(--ui-ink);
+  background: rgba(240, 185, 11, 0.08);
+}
+
+#advancedControlsPanel .level-visibility-grid input {
+  accent-color: var(--ui-gold);
+}
+
+/* ---------- learning area ---------- */
+.lq-actions button,
+.lq-option {
+  font-family: var(--font-ui);
+}
+
+/* Small laptops and tablets: symbol + account on the first row, every chart
+   control on a second row, so nothing has to scroll out of view. */
+@media (min-width: 901px) and (max-width: 1360px) {
+  .toolbar {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .toolbar .chart-actions {
+    order: 3;
+    flex: 1 1 100%;
+    justify-content: flex-start;
+  }
+
+}
+
+@media (min-width: 901px) and (max-width: 1100px) {
+  .toolbar #reloadButton {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .toolbar .chart-actions {
+    justify-content: flex-start;
+  }
+
+  .toolbar .symbol-selector,
+  .toolbar .symbol-selector:hover {
+    padding-right: 24px;
+    background-position: right 7px center;
+  }
+}
+
+body.m-layout .toolbar .chart-actions {
+  justify-content: safe flex-end;
+}
+
+body.m-layout .toolbar .symbol-selector,
+body.m-layout .toolbar .symbol-selector:hover {
+  padding-left: 10px;
+  padding-right: 22px;
+  background-position: right 6px center;
+}
+
+body.m-layout .toolbar .symbol-selector {
+  font-size: 13px;
+  letter-spacing: 0;
+}
+
+body.m-layout .toolbar .timeframe-button {
+  min-width: 28px;
+  padding: 0 3px;
+}
+
+/* ==================================================================
+   Tiers: guest / member / VIP
+   ================================================================== */
+.vip-locked {
+  position: relative;
+  opacity: 0.62;
+  filter: saturate(0.4);
+}
+
+.vip-locked:hover {
+  opacity: 0.85;
+}
+
+.vip-locked::after {
+  content: "🔒";
+  position: absolute;
+  top: -5px;
+  right: -4px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #0f131c;
+  box-shadow: 0 0 0 1px rgba(240, 185, 11, 0.6);
+  font-size: 9px;
+  line-height: 1;
+  filter: none;
+  pointer-events: none;
+}
+
+/* the toggles look "on" by default; for locked tiers show them as off */
+.vip-locked.rt-toggle,
+.vip-locked.buysell-toggle,
+.vip-locked.signal-toggle-button {
+  box-shadow: none;
+}
+
+.rt-control:has(> .vip-locked) {
+  opacity: 0.62;
+  filter: saturate(0.4);
+}
+
+.rt-control:has(> .vip-locked) > .vip-locked {
+  opacity: 1;
+  filter: none;
+}
+
+.rt-control > .rt-gear.vip-locked::after {
+  display: none;
+}
+
+.vip-pane-lock {
+  position: absolute;
+  top: calc(71.4% + 2px);
+  left: 0;
+  right: 0;
+  bottom: 30px;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: 0;
+  padding: 0 16px;
+  border: 0;
+  border-top: 1px solid var(--ui-line, #2a3140);
+  background:
+    repeating-linear-gradient(135deg, rgba(240, 185, 11, 0.04) 0 10px, transparent 10px 20px),
+    rgba(15, 19, 28, 0.9);
+  color: var(--ui-ink, #e8eaf0);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.vip-pane-lock[hidden] {
+  display: none;
+}
+
+.vip-pane-lock .vip-pane-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: rgba(240, 185, 11, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(240, 185, 11, 0.45);
+  font-size: 17px;
+}
+
+.vip-pane-lock strong,
+.vip-pane-lock small {
+  display: block;
+}
+
+.vip-pane-lock strong {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.vip-pane-lock small {
+  margin-top: 3px;
+  color: var(--ui-muted, #8b93a7);
+  font-size: 12px;
+}
+
+.vip-pane-lock:hover .vip-pane-icon {
+  background: rgba(240, 185, 11, 0.22);
+}
+
+body:not(.tier-vip) .pane-label {
+  display: none;
+}
+
+/* the account button doubles as "Đăng nhập" for guests */
+.account-button.login-cta {
+  border-color: transparent;
+  background: linear-gradient(135deg, #f7cf3d, #e9a800);
+  color: #1a1405;
+  font-weight: 700;
+}
+
+.login-panel {
+  position: relative;
+}
+
+.login-panel .login-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--ui-line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 22px;
+  font-weight: 400;
+  line-height: 1;
+  box-shadow: none;
+}
+
+.login-panel .login-close:hover {
+  color: var(--ui-ink);
+  background: var(--ui-raised);
+  transform: none;
+}
+
+.vip-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgba(8, 10, 16, 0.72);
+  backdrop-filter: blur(8px);
+}
+
+.vip-modal.hidden {
+  display: none;
+}
+
+.vip-card {
+  position: relative;
+  width: min(440px, 100%);
+  padding: 28px 26px 22px;
+  border: 1px solid rgba(240, 185, 11, 0.35);
+  border-radius: 18px;
+  background:
+    radial-gradient(420px 220px at 50% -40px, rgba(240, 185, 11, 0.16), transparent 70%),
+    linear-gradient(180deg, #171c27, #121722);
+  color: var(--ui-ink);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+}
+
+.vip-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--ui-line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.vip-close:hover {
+  color: var(--ui-ink);
+  background: var(--ui-raised);
+}
+
+.vip-badge {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #f7cf3d, #e0a100);
+  color: #1a1405;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.vip-card h2 {
+  margin: 12px 0 6px;
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.vip-card p {
+  margin: 0;
+  color: #c3c8d4;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.vip-features {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--ui-line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.02);
+  list-style: none;
+}
+
+.vip-features li {
+  position: relative;
+  padding-left: 24px;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.vip-features li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 3px;
+  width: 12px;
+  height: 7px;
+  border-left: 2px solid var(--ui-gold);
+  border-bottom: 2px solid var(--ui-gold);
+  transform: rotate(-45deg);
+}
+
+.vip-actions {
+  display: grid;
+  gap: 8px;
+}
+
+.vip-primary,
+.vip-secondary {
+  display: grid;
+  place-items: center;
+  height: 46px;
+  border-radius: 10px;
+  font: 700 14px/1 var(--font-ui);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.vip-primary {
+  border: 0;
+  background: linear-gradient(135deg, #f7cf3d, #e9a800);
+  color: #1a1405;
+  box-shadow: 0 10px 26px rgba(240, 185, 11, 0.22);
+}
+
+.vip-secondary {
+  border: 1px solid var(--ui-line);
+  background: var(--ui-raised);
+  color: var(--ui-ink);
+}
+
+.vip-secondary.hidden {
+  display: none;
+}
+
+.vip-note {
+  display: block;
+  margin-top: 10px;
+  color: var(--ui-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.vip-note:empty {
+  display: none;
+}
+
+.admin-dialog .admin-user-actions button.vip-on {
+  border-color: rgba(240, 185, 11, 0.5);
+  background: rgba(240, 185, 11, 0.1);
+  color: #f6d77a;
+}
+
+/* inside the rounded Xu hướng / RT / BUY-SELL pills the lock sits inline */
+.rt-control > .rt-toggle.vip-locked::after {
+  position: static;
+  display: inline-grid;
+  margin-left: 6px;
+  width: 15px;
+  height: 15px;
+  vertical-align: -2px;
+  background: rgba(15, 19, 28, 0.85);
+}
+
+@media (max-width: 900px) {
+  .vip-pane-lock {
+    padding-left: 84px;
+    justify-content: flex-start;
+  }
+}
+
+/* ==================================================================
+   Price alerts panel
+   ================================================================== */
+.price-alert-panel {
+  position: fixed;
+  top: 64px;
+  right: 16px;
+  z-index: 110;
+  display: grid;
+  gap: 12px;
+  width: min(340px, calc(100vw - 24px));
+  max-height: calc(100dvh - 84px);
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid var(--ui-line);
+  border-radius: 14px;
+  background: linear-gradient(180deg, #171c27, #121722);
+  color: var(--ui-ink);
+  font-family: var(--font-ui);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+.price-alert-panel.hidden {
+  display: none;
+}
+
+.pa-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pa-head strong {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.pa-symbol {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--ui-raised);
+  color: var(--ui-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.pa-close {
+  margin-left: auto;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--ui-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.pa-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.pa-form label {
+  display: grid;
+  gap: 5px;
+  color: #c3c8d4;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pa-form input {
+  height: 38px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--ui-line);
+  border-radius: 8px;
+  background: var(--ui-input);
+  color: var(--ui-ink);
+  font: 500 14px/1 var(--font-ui);
+  outline: none;
+}
+
+.pa-form input:focus {
+  border-color: var(--ui-gold);
+  box-shadow: var(--ui-focus);
+}
+
+.pa-form button {
+  grid-column: 1 / -1;
+  height: 40px;
+  border: 0;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #f7cf3d, #e9a800);
+  color: #1a1405;
+  font: 700 14px/1 var(--font-ui);
+  cursor: pointer;
+}
+
+.pa-form button[disabled] {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.pa-hint {
+  margin: -4px 0 0;
+  color: var(--ui-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.pa-error {
+  color: #ff8a9a;
+  font-size: 12.5px;
+}
+
+.pa-error:empty {
+  display: none;
+}
+
+.pa-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pa-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--ui-line);
+  border-radius: 10px;
+  background: var(--ui-card);
+}
+
+.pa-list li.price-alert-empty {
+  justify-content: center;
+  color: var(--ui-muted);
+  font-size: 12.5px;
+}
+
+.pa-dir {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  font-size: 11px;
+}
+
+.pa-dir.above {
+  background: rgba(14, 203, 129, 0.14);
+  color: var(--ui-green);
+}
+
+.pa-dir.below {
+  background: rgba(246, 70, 93, 0.14);
+  color: var(--ui-red);
+}
+
+.pa-main {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+
+.pa-main strong {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.pa-main small {
+  overflow: hidden;
+  color: var(--ui-muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pa-remove {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.pa-remove:hover {
+  background: rgba(246, 70, 93, 0.12);
+  color: #ff8a9a;
+}
+
+.price-alert-push {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid rgba(240, 185, 11, 0.3);
+  border-radius: 10px;
+  background: rgba(240, 185, 11, 0.06);
+  color: #f6d77a;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.price-alert-push:empty {
+  display: none;
+}
+
+.price-alert-push.on {
+  border-color: rgba(14, 203, 129, 0.35);
+  background: rgba(14, 203, 129, 0.08);
+  color: #6ee7b7;
+}
+
+.price-alert-push button {
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--ui-gold);
+  color: #1a1405;
+  font: 700 12.5px/1 var(--font-ui);
+  cursor: pointer;
+}
+
+@media (max-width: 620px) {
+  .price-alert-panel {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    max-height: 80dvh;
+    border-radius: 18px 18px 0 0;
+  }
+}
+
+/* Weaker (grade B) BUY/SELL waves, shown only when asked for */
+.buy-arrow-marker.weak-signal,
+.sell-arrow-marker.weak-signal {
+  opacity: 0.38;
+}
+
+.signal-filter-weak {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* 🔔 signal notifications switched on */
+#pushNotificationButton.is-on {
+  position: relative;
+  border-color: rgba(240, 185, 11, 0.7);
+  background: rgba(240, 185, 11, 0.16);
+  box-shadow: 0 0 0 1px rgba(240, 185, 11, 0.25), 0 0 12px rgba(240, 185, 11, 0.25);
+}
+
+#pushNotificationButton.is-on::before {
+  content: '';
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #0ecb81;
+  box-shadow: 0 0 0 2px #0d1119;
+}

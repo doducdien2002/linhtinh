@@ -564,6 +564,50 @@ function mergeTradeMarkers(baseMarkers, addMarkers, minAddGap = 2) {
   return merged.sort((a, b) => a.index - b.index);
 }
 
+// Grade a BUY/SELL arrow: 'A' (drawn) or 'B' (only with "show weaker waves").
+// Backtest on XAUUSD 1m/5m/15m (Dec 2026): ADD signals won ~31-37%, below the
+// 40% break-even of a 1.5:1 trade, so they are always 'B'. The rest need the
+// 4 setup/trigger candles to carry at least 80% of the volume of the 20 before,
+// must not sit within MIN_SIGNAL_GAP candles of the previous drawn arrow (two
+// arrows that close are one move), and at most 8 are drawn per Vietnam
+// calendar day. On 5m that leaves ~6 a day. Each grade only depends on candles
+// up to the signal, so an arrow never flips when new data arrives.
+const SIGNAL_MIN_VOLUME_RATIO = 0.8;
+const MIN_SIGNAL_GAP = 10;
+const DAILY_SIGNAL_CAP = 8;
+const VN_OFFSET_SECONDS = 7 * 3600;
+
+function isAddMarker(marker) {
+  return /ADD/i.test(String(marker.label || '')) || /add/i.test(String(marker.strategy || ''));
+}
+
+function markerVolumeRatio(candles, index) {
+  if (index < 23) return 1;
+  const recent = candles.slice(index - 3, index + 1).reduce((sum, c) => sum + (Number(c.volume) || 0), 0) / 4;
+  const base = candles.slice(index - 23, index - 3).reduce((sum, c) => sum + (Number(c.volume) || 0), 0) / 20;
+  return base > 0 ? recent / base : 1;
+}
+
+function gradeTradeMarkers(markers, candles) {
+  const vnDay = (time) => Math.floor((Number(time) + VN_OFFSET_SECONDS) / 86400);
+  const keptPerDay = new Map();
+  let lastKeptIndex = -Infinity;
+
+  return markers.map((marker) => {
+    if (!markerSignalSide(marker)) return marker;
+    const day = vnDay(marker.time);
+    const keep = !isAddMarker(marker)
+      && markerVolumeRatio(candles, marker.index) >= SIGNAL_MIN_VOLUME_RATIO
+      && marker.index - lastKeptIndex >= MIN_SIGNAL_GAP
+      && (keptPerDay.get(day) || 0) < DAILY_SIGNAL_CAP;
+    if (keep) {
+      keptPerDay.set(day, (keptPerDay.get(day) || 0) + 1);
+      lastKeptIndex = marker.index;
+    }
+    return { ...marker, grade: keep ? 'A' : 'B' };
+  });
+}
+
 function markerSignalSide(marker) {
   if (marker.kind === 'buy-arrow') return 'buy';
   if (marker.kind === 'sell-arrow') return 'sell';
@@ -807,7 +851,9 @@ function averageAtrAround(atrValues, index, lookback = 20) {
   return slice.reduce((sum, value) => sum + value, 0) / slice.length;
 }
 
-function filterMarkersByTrendAndVolatility(markers, candles, { atrValues, trendPhases }, volatilityRatio = 0.85) {
+// 0.85 dropped real waves (e.g. XAUUSD 5m 17/12 23:50) and did not raise the
+// win rate in a backtest; 0.7 only removes truly flat stretches.
+function filterMarkersByTrendAndVolatility(markers, candles, { atrValues, trendPhases }, volatilityRatio = 0.7) {
   return markers.filter((marker) => {
     const side = markerSignalSide(marker);
     if (!side) return true;
@@ -1559,7 +1605,10 @@ function computeIndicators(candles, levels, options = {}) {
   const visibleTradeMarkers = diamondLine && !hideDiamondSignals
     ? tradeMarkers.filter((marker) => marker.index < diamondLine.index)
     : tradeMarkers;
-  const markers = [...diamondMarkers, ...visibleTradeMarkers, ...diamondLineTradeMarkers].sort((a, b) => a.index - b.index);
+  const markers = gradeTradeMarkers(
+    [...diamondMarkers, ...visibleTradeMarkers, ...diamondLineTradeMarkers].sort((a, b) => a.index - b.index),
+    candles,
+  );
 
   // New RT candles, price leaving a zone and the trend structure are decided on
   // closed candles only: the forming candle can still change. Like Nosd, the

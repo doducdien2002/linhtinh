@@ -211,7 +211,11 @@ function savedHiddenDefaultOn(key) {
 
 let hideAddSignals = savedHiddenDefaultOn('hideAddSignals');
 let hideProbabilitySignals = savedHiddenDefaultOn('hideProbabilitySignals');
-let hideDiamondSignals = savedHiddenDefaultOn('hideDiamondSignals');
+// Diamond (Kim cương) signals are no longer drawn.
+const hideDiamondSignals = true;
+// Off by default: only standard (grade A) BUY/SELL waves are drawn.
+let showWeakSignals = window.localStorage.getItem('showWeakSignals') === '1';
+const isShownSignal = (marker) => showWeakSignals || marker?.grade !== 'B';
 let hiddenPriceLevels = new Set();
 let suppressNextSignalSend = false;
 let drawingTools = null;
@@ -232,7 +236,7 @@ let firebaseSignalSyncTimer = null;
 let firebaseSignalSyncErrorShown = false;
 
 async function syncTelegramSignalStatesToFirebase(signals = telegramSignalStates) {
-  if (!authState.sessionId || !Array.isArray(signals) || !signals.length) return;
+  if (!authState.sessionId || !isVipUser() || !Array.isArray(signals) || !signals.length) return;
 
   try {
     await authPost('/api/signals/sync', {
@@ -258,7 +262,7 @@ function scheduleFirebaseSignalSync(signals = telegramSignalStates) {
 }
 
 async function restoreTelegramSignalStatesFromFirebase() {
-  if (!authState.sessionId) return;
+  if (!authState.sessionId || !isVipUser()) return;
 
   if (telegramSignalRestorePromise) {
     await telegramSignalRestorePromise;
@@ -553,11 +557,11 @@ async function enableLockScreenPush() {
     || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
   if (isIos && !isStandalone) {
-    el.status.textContent = 'iPhone: thêm CRAZII vào Màn hình chính, mở bằng biểu tượng rồi bật thông báo.';
+    el.status.textContent = 'iPhone: thêm KIM CHỈ VÀNG vào Màn hình chính, mở bằng biểu tượng rồi bật thông báo.';
     return;
   }
   if (Notification.permission === 'denied') {
-    el.status.textContent = 'Thông báo đã bị chặn. Hãy cho phép CRAZII trong cài đặt thông báo của điện thoại.';
+    el.status.textContent = 'Thông báo đã bị chặn. Hãy cho phép KIM CHỈ VÀNG trong cài đặt thông báo của điện thoại.';
     return;
   }
 
@@ -566,7 +570,7 @@ async function enableLockScreenPush() {
   try {
     const permission = await permissionPromise;
     if (permission !== 'granted') {
-      el.status.textContent = 'Bạn chưa cho phép CRAZII gửi thông báo.';
+      el.status.textContent = 'Bạn chưa cho phép KIM CHỈ VÀNG gửi thông báo.';
       return;
     }
     const [config, registration] = await Promise.all([
@@ -588,27 +592,229 @@ async function enableLockScreenPush() {
       subscription: subscription.toJSON(),
     });
     await authPost('/api/push/test', { sessionId: authState.sessionId });
-    button.textContent = '🔔';
-    button.title = 'Thông báo màn hình khóa đã bật';
-    el.status.textContent = 'Đã bật thông báo CRAZII. Hãy khóa màn hình để kiểm tra thông báo thử.';
+    el.status.textContent = 'Đã bật thông báo. Hãy khóa màn hình để xem thông báo thử.';
+    return true;
   } catch (error) {
     console.warn(error);
     el.status.textContent = 'Không bật được thông báo: ' + error.message;
+    return false;
   } finally {
     button.disabled = !authState.sessionId;
   }
 }
+
+// --- Signal notifications (🔔) -------------------------------------------------
+// On: this device gets a phone notification (BUY/SELL, Entry, SL, TP1-3) every
+// time a new XAUUSD M5 signal is drawn, even with the site closed. The server
+// does the watching (scanForNewSignal in server.js).
+let signalAlertsEnabled = false;
+
+function syncSignalAlertButton() {
+  const button = el.pushNotificationButton;
+  if (!button) return;
+  button.classList.toggle('is-on', signalAlertsEnabled);
+  button.setAttribute('aria-pressed', signalAlertsEnabled ? 'true' : 'false');
+  button.title = signalAlertsEnabled
+    ? 'Đang bật thông báo kèo về điện thoại. Bấm để tắt.'
+    : 'Bật thông báo kèo BUY/SELL (Entry, SL, TP) về điện thoại';
+}
+
+async function loadSignalAlertPreference() {
+  if (!authState.sessionId || !isVipUser()) {
+    signalAlertsEnabled = false;
+    syncSignalAlertButton();
+    return;
+  }
+  try {
+    const data = await authPost('/api/alerts/signals', { sessionId: authState.sessionId });
+    signalAlertsEnabled = data.enabled === true;
+  } catch (error) {
+    signalAlertsEnabled = false;
+  }
+  syncSignalAlertButton();
+}
+
+async function toggleSignalAlerts() {
+  if (!authState.sessionId) return;
+  const button = el.pushNotificationButton;
+  if (signalAlertsEnabled) {
+    button.disabled = true;
+    try {
+      await authPost('/api/alerts/signals', { sessionId: authState.sessionId, enabled: false });
+      signalAlertsEnabled = false;
+      el.status.textContent = 'Đã tắt thông báo kèo.';
+    } catch (error) {
+      el.status.textContent = 'Không tắt được thông báo: ' + error.message;
+    } finally {
+      button.disabled = false;
+      syncSignalAlertButton();
+    }
+    return;
+  }
+  if (!(await enableLockScreenPush())) return;
+  try {
+    await authPost('/api/alerts/signals', { sessionId: authState.sessionId, enabled: true });
+    signalAlertsEnabled = true;
+    el.status.textContent = 'Đã bật thông báo kèo: có BUY/SELL mới là điện thoại báo ngay (Entry, SL, TP1-3).';
+  } catch (error) {
+    el.status.textContent = 'Không bật được thông báo kèo: ' + error.message;
+  }
+  syncSignalAlertButton();
+}
+// --- Tiers -----------------------------------------------------------------
+// guest  : no account, watches the live price chart only
+// member : signed in, same chart; locked tools invite them to upgrade
+// vip    : every signal tool, alerts and the course (admins are always VIP)
+// The server enforces this (/api/indicators/compute answers 403 to non-VIP);
+// the locks here only explain it.
+function currentTier() {
+  if (!authState.user || !authState.sessionId) return 'guest';
+  return authState.user.vip ? 'vip' : 'member';
+}
+
+function isVipUser() {
+  return currentTier() === 'vip';
+}
+
+const VIP_LOCKED_SELECTORS = [
+  '#signalFilterButton',
+  '#trendToggleButton',
+  '#trendSettingsButton',
+  '#rtToggleButton',
+  '#rtSettingsButton',
+  '#buySellToggleButton',
+  '#signalToggleButton',
+  '#pushNotificationButton',
+  '#priceAlertButton',
+  '#advancedControlsButton',
+];
+
+let chartTier = null;
+let vipContactUrl = '';
+
+let signalAlertPreferenceKey = '';
+
+function applyTierLocks() {
+  const tier = currentTier();
+  const preferenceKey = `${authState.sessionId || ''}:${tier}`;
+  if (preferenceKey !== signalAlertPreferenceKey) {
+    signalAlertPreferenceKey = preferenceKey;
+    loadSignalAlertPreference();
+  }
+  document.body.classList.remove('tier-guest', 'tier-member', 'tier-vip');
+  document.body.classList.add(`tier-${tier}`);
+  const locked = tier !== 'vip';
+  for (const selector of VIP_LOCKED_SELECTORS) {
+    document.querySelectorAll(selector).forEach((node) => {
+      node.classList.toggle('vip-locked', locked);
+      if (locked) node.setAttribute('data-vip-lock', '');
+      else node.removeAttribute('data-vip-lock');
+    });
+  }
+  // Without the course the Học button stays visible as a locked teaser.
+  const learnButton = document.querySelector('#learnButton');
+  if (learnButton && !authState.user?.courseAccess) {
+    learnButton.hidden = false;
+    learnButton.classList.add('vip-locked');
+    learnButton.setAttribute('data-vip-lock', '');
+  } else if (learnButton) {
+    learnButton.classList.remove('vip-locked');
+    learnButton.removeAttribute('data-vip-lock');
+  }
+  const paneLock = document.querySelector('#vipPaneLock');
+  if (paneLock) paneLock.hidden = !locked;
+}
+
+// The chart was drawn for one tier; when the tier changes (login, logout,
+// admin grants VIP) draw it again so tools appear or disappear.
+function reloadChartIfTierChanged() {
+  if (chartTier === null || chartTier === currentTier()) return;
+  loadChart().then(() => {
+    if (isVipUser()) restoreTelegramSignalStatesFromFirebase();
+  });
+}
+
+function openVipModal() {
+  const modal = document.querySelector('#vipModal');
+  if (!modal) return;
+  const tier = currentTier();
+  const lead = modal.querySelector('#vipModalLead');
+  const primary = modal.querySelector('#vipPrimaryButton');
+  const contact = modal.querySelector('#vipContactLink');
+  const note = modal.querySelector('#vipModalNote');
+  const name = authState.user?.displayName || authState.user?.username || '';
+  if (tier === 'guest') {
+    lead.textContent = 'Bạn đang xem ở chế độ khách: chỉ có biểu đồ giá chạy trực tiếp. Đăng nhập rồi lên VIP để mở toàn bộ công cụ.';
+    primary.textContent = 'Đăng nhập / Đăng ký';
+    primary.dataset.vipAction = 'login';
+    note.textContent = '';
+  } else {
+    lead.textContent = `Tài khoản ${name} đang là thành viên thường. Liên hệ admin để được nâng lên VIP.`;
+    primary.textContent = vipContactUrl ? 'Liên hệ admin lên VIP' : 'Đã hiểu';
+    primary.dataset.vipAction = vipContactUrl ? 'contact' : 'close';
+    note.textContent = `Khi nhắn admin, gửi kèm tên tài khoản: ${authState.user?.username || ''}`;
+  }
+  contact.classList.toggle('hidden', !(tier === 'guest' && vipContactUrl));
+  if (vipContactUrl) contact.href = vipContactUrl;
+  modal.classList.remove('hidden');
+}
+
+function closeVipModal() {
+  document.querySelector('#vipModal')?.classList.add('hidden');
+}
+
+// Capture phase: a locked control never reaches its own click handler.
+document.addEventListener('click', (event) => {
+  const lockedNode = event.target.closest?.('[data-vip-lock]');
+  if (!lockedNode || isVipUser()) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  openVipModal();
+}, true);
+
+document.addEventListener('click', (event) => {
+  if (event.target.closest?.('[data-vip-close]') || event.target.id === 'vipModal') {
+    closeVipModal();
+    return;
+  }
+  const primary = event.target.closest?.('#vipPrimaryButton');
+  if (!primary) return;
+  const action = primary.dataset.vipAction;
+  closeVipModal();
+  if (action === 'login') openLogin();
+  if (action === 'contact' && vipContactUrl) window.open(vipContactUrl, '_blank', 'noopener');
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    closeVipModal();
+    if (!authState.sessionId) el.authScreen?.classList.add('hidden');
+  }
+});
+
+function openLogin(message = '') {
+  el.sessionKickNotice?.classList.add('hidden');
+  el.authScreen?.classList.remove('hidden');
+  el.loginError.textContent = message;
+  window.setTimeout(() => el.loginUsername?.focus(), 0);
+}
+// --------------------------------------------------------------------------
+
 function syncAuthUi() {
   const loggedIn = Boolean(authState.user && authState.sessionId);
-  document.body.classList.toggle('auth-locked', !loggedIn);
-  el.authScreen?.classList.toggle('hidden', loggedIn);
+  // The chart is always visible: guests watch it without an account.
+  document.body.classList.remove('auth-locked');
+  if (loggedIn) el.authScreen?.classList.add('hidden');
   el.accountName.textContent = authState.user
     ? `${authState.user.displayName || authState.user.username}`
-    : 'Chưa đăng nhập';
+    : 'Khách';
+  if (el.logout) el.logout.textContent = loggedIn ? 'Thoát' : 'Đăng nhập';
+  el.logout?.classList.toggle('login-cta', !loggedIn);
   el.adminButton?.classList.toggle('hidden', authState.user?.role !== 'admin');
   // The Học button only shows for accounts granted the course.
   window.CraziiLearn?.setUser(loggedIn ? authState.user : null);
   if (el.pushNotificationButton) el.pushNotificationButton.disabled = !loggedIn;
+  applyTierLocks();
 }
 
 function stopAuthHeartbeat() {
@@ -629,16 +835,13 @@ function clearAuthSession() {
   authState.user = null;
   window.localStorage.removeItem('craziiSessionId');
   stopAuthHeartbeat();
-  stopMarketRuntime();
 }
 
 function showLogin(message = '') {
   clearAuthSession();
-  el.sessionKickNotice?.classList.add('hidden');
-  el.authScreen?.classList.remove('hidden');
-  el.loginError.textContent = message;
   syncAuthUi();
-  window.setTimeout(() => el.loginUsername?.focus(), 0);
+  openLogin(message);
+  reloadChartIfTierChanged();
 }
 
 function showKickNotice(message = 'Tài khoản này vừa đăng nhập trên thiết bị khác.') {
@@ -648,6 +851,7 @@ function showKickNotice(message = 'Tài khoản này vừa đăng nhập trên t
   const paragraph = el.sessionKickNotice?.querySelector('p');
   if (paragraph) paragraph.textContent = message;
   syncAuthUi();
+  reloadChartIfTierChanged();
 }
 
 // Only an explicit answer from the server ends the session: 401 (invalid /
@@ -691,6 +895,7 @@ async function checkAuthSession() {
     el.status.textContent = 'Đã kết nối lại máy chủ.';
   }
   syncAuthUi();
+  reloadChartIfTierChanged();
   return data;
 }
 
@@ -865,6 +1070,7 @@ async function initAuthOptions() {
     return;
   }
   document.querySelector('#authModeTabs')?.classList.toggle('hidden', config.registrationOpen === false);
+  vipContactUrl = /^https:\/\//.test(String(config.vipContactUrl || '')) ? String(config.vipContactUrl) : '';
   if (!config.googleClientId) return;
   try {
     await loadGoogleScript();
@@ -940,13 +1146,14 @@ function renderAdminUsers(users) {
     const enabledLabel = user.status === 'rejected' ? 'Đã từ chối' : user.enabled ? 'Đang mở' : 'Đang khóa';
     const who = user.email ? ` · ${escapeHtml(user.email)}` : '';
     const roleLabel = user.role === 'admin' ? 'Admin' : 'User';
-    const courseLabel = user.courseAccess ? ' · 📚 Khóa học' : '';
+    const vipLabel = user.vip ? ' · ⭐ VIP' : ' · Thường';
+    const courseLabel = user.courseGranted && !user.vip ? ' · 📚 Khóa học' : '';
     const actionLabel = user.enabled ? 'Khóa' : 'Mở';
     return `
       <div class="admin-user-row">
         <div class="admin-user-status ${online ? 'online' : ''}">
           <strong>${escapeHtml(user.username)}</strong>
-          <span>${roleLabel} - ${enabledLabel}${courseLabel}${who}</span>
+          <span>${roleLabel} - ${enabledLabel}${vipLabel}${courseLabel}${who}</span>
         </div>
         <div>
           <span>${online ? escapeHtml(user.activeDeviceName || 'Đang online') : 'Chưa đăng nhập'}</span>
@@ -962,7 +1169,8 @@ function renderAdminUsers(users) {
           ${user.status === 'rejected'
             ? `<button type="button" class="approve" data-admin-action="approve" data-user-id="${user.id}">Duyệt</button>`
             : `<button type="button" data-admin-action="toggle" data-user-id="${user.id}" data-enabled="${user.enabled ? '0' : '1'}">${actionLabel}</button>`}
-          ${user.role === 'admin' ? '' : `<button type="button" class="${user.courseAccess ? '' : 'approve'}" data-admin-action="course" data-user-id="${user.id}" data-enabled="${user.courseAccess ? '0' : '1'}">${user.courseAccess ? 'Thu khóa học' : 'Cấp khóa học'}</button>`}
+          ${user.role === 'admin' ? '' : `<button type="button" class="${user.vipGranted ? 'vip-on' : 'approve'}" data-admin-action="vip" data-user-id="${user.id}" data-enabled="${user.vipGranted ? '0' : '1'}">${user.vipGranted ? 'Thu VIP' : 'Cấp VIP'}</button>`}
+          ${user.role === 'admin' || user.vipGranted ? '' : `<button type="button" class="${user.courseGranted ? '' : 'approve'}" data-admin-action="course" data-user-id="${user.id}" data-enabled="${user.courseGranted ? '0' : '1'}">${user.courseGranted ? 'Thu khóa học' : 'Cấp khóa học'}</button>`}
           ${user.role === 'admin' ? '' : `<button type="button" class="danger" data-admin-action="delete" data-user-id="${user.id}">Xóa</button>`}
         </div>
       </div>
@@ -1084,17 +1292,14 @@ el.adminDeviceList?.addEventListener('click', async (event) => {
 initAuthOptions();
 
 async function bootApp() {
-  document.body.classList.add('auth-locked');
   getDeviceId();
-  const restored = await restoreAuthSession();
-  if (restored) {
-    loadChart().then(restoreTelegramSignalStatesFromFirebase);
-    return;
-  }
-
-  // restoreAuthSession() already showed the login / kick screen with the
-  // server's reason when a stored session was rejected; keep that message.
-  if (el.sessionKickNotice?.classList.contains('hidden') !== false) showLogin(el.loginError?.textContent || '');
+  el.authScreen?.classList.add('hidden');
+  // A rejected stored session already opened the login / kick screen with the
+  // server's reason; the chart still loads behind it, as a guest.
+  await restoreAuthSession();
+  syncAuthUi();
+  await loadChart();
+  if (isVipUser()) restoreTelegramSignalStatesFromFirebase();
 }
 
 function isTwelveDataLimitError(error) {
@@ -1547,7 +1752,53 @@ async function fetchServerIndicators(candles, dailyCandles) {
   return data;
 }
 
+// Guests and ordinary members: just the candles. No indicator request is
+// made (the server would refuse it anyway).
+function renderPlainChart(candles, shouldFit = false) {
+  ++indicatorComputeRequestId;
+  lastLiveComputedCandleTime = candles.at(-1)?.time ?? null;
+  lastFullRenderAt = performance.now();
+  latestDiamondLine = null;
+  candleSeries.setData(candles.map((candle) => colorCandle(candle)));
+  ksiSeries.setData([]);
+  bullishSeries.setData([]);
+  latestBlinkData = [];
+  blinkSeries.setData([]);
+  clearPriceLines();
+  latestLevelItems = [];
+  persistentSignalMarkers.clear();
+  latestMarkers = [];
+  markerLayer?.replaceChildren();
+  rtLayer?.setZones([]);
+  trendLayer?.setData(null);
+  if (shouldFit) chart.timeScale().fitContent();
+  el.status.textContent = '';
+  window.CraziiAlerts?.redraw();
+  window.requestAnimationFrame(positionVipPaneLock);
+}
+
+// Lay the "VIP" cover exactly over the indicator panes (their share of the
+// chart differs between desktop and phone layouts).
+function positionVipPaneLock() {
+  const lock = document.querySelector('#vipPaneLock');
+  const host = document.querySelector('#chart');
+  if (!lock || lock.hidden || !chart?.panes || !host) return;
+  const panes = chart.panes();
+  if (panes.length < 2) return;
+  const top = host.offsetTop + panes[0].getHeight() + 1;
+  const height = panes.slice(1).reduce((sum, pane) => sum + pane.getHeight() + 1, 0);
+  lock.style.top = `${top}px`;
+  lock.style.height = `${height}px`;
+  lock.style.bottom = 'auto';
+}
+
+window.addEventListener('resize', () => window.requestAnimationFrame(positionVipPaneLock));
+
 async function renderComputed(candles, dailyCandles, shouldFit = false) {
+  if (!isVipUser()) {
+    renderPlainChart(candles, shouldFit);
+    return;
+  }
   const requestId = ++indicatorComputeRequestId;
   let computed;
   try {
@@ -1574,6 +1825,7 @@ async function renderComputed(candles, dailyCandles, shouldFit = false) {
     .map((item) => ({ ...item, color: COLORS.blinkGreen }));
   blinkSeries.setData(latestBlinkData);
   renderLevels(levels, indicators.diamondLine);
+  window.CraziiAlerts?.redraw();
 
   if (shouldFit) {
     chart.timeScale().fitContent();
@@ -1584,7 +1836,7 @@ async function renderComputed(candles, dailyCandles, shouldFit = false) {
   trendLayer?.setData(indicators.trend);
   updatePaneTitles(indicators);
   updateAnalysis(levels, indicators);
-  renderSignalNotice(candles, indicators.markers, levels);
+  renderSignalNotice(candles, (indicators.markers || []).filter(isShownSignal), levels);
 
   window.requestAnimationFrame(() => {
     renderLevelBadges(latestLevelItems);
@@ -1606,7 +1858,7 @@ function setMarkers(markers) {
 
   const visibleTimes = new Set(currentCandles.map((candle) => candle.time));
   latestMarkers = [...persistentSignalMarkers.values()]
-    .filter((marker) => visibleTimes.has(marker.time))
+    .filter((marker) => visibleTimes.has(marker.time) && isShownSignal(marker))
     .sort((a, b) => a.time - b.time);
   renderDiamondMarkers(latestMarkers);
   markerApi?.setMarkers?.([]);
@@ -1636,17 +1888,23 @@ function renderDiamondMarkers(markers = latestMarkers) {
     return top + laneStep * 4 * direction;
   };
 
+  const candleByTime = new Map(currentCandles.map((candle) => [candle.time, candle]));
   for (const marker of markers) {
-    const x = chart.timeScale().timeToCoordinate(marker.time);
-    const y = candleSeries.priceToCoordinate(marker.price);
-    if (x === null || y === null) continue;
-
     const isBuyArrow = marker.kind === 'buy-arrow';
     const isSellArrow = marker.kind === 'sell-arrow';
-    const label = marker.label || (isBuyArrow ? 'BUY' : isSellArrow ? 'SELL' : '');
+    // BUY/SELL arrows sit right under the candle's low / over its high. Some
+    // signals carry a level price (support, entry) that can be far from it.
+    const candle = candleByTime.get(marker.time);
+    const anchorPrice = candle && isBuyArrow ? candle.low : candle && isSellArrow ? candle.high : marker.price;
+    const x = chart.timeScale().timeToCoordinate(marker.time);
+    const y = candleSeries.priceToCoordinate(anchorPrice);
+    if (x === null || y === null) continue;
+
+    // The chart only ever says BUY or SELL (no OK / ADD / BIG / HỒI suffix).
+    const label = isBuyArrow ? 'BUY' : isSellArrow ? 'SELL' : '';
     const width = Math.max(32, String(label).length * 7 + 12);
     const direction = isBuyArrow ? 1 : isSellArrow ? -1 : 1;
-    const desiredTop = y + (isBuyArrow ? 36 : isSellArrow ? -36 : marker.position === 'belowBar' ? 14 : -14);
+    const desiredTop = y + (isBuyArrow ? 28 : isSellArrow ? -30 : marker.position === 'belowBar' ? 14 : -14);
     const top = chooseTop(x, desiredTop, width, direction);
     placedLabels.push({ x, top, width });
     const node = document.createElement('div');
@@ -1658,6 +1916,7 @@ function renderDiamondMarkers(markers = latestMarkers) {
     node.style.left = `${x}px`;
     node.style.top = `${top}px`;
     if (isBuyArrow || isSellArrow) node.textContent = label;
+    if (marker.grade === 'B') node.classList.add('weak-signal');
     if (!isBuyArrow && !isSellArrow) {
       node.style.background = marker.color;
       if (marker.stackCount > 1) {
@@ -1697,7 +1956,7 @@ function initChart() {
     layout: {
       textColor: COLORS.text,
       background: { type: 'solid', color: COLORS.background },
-      fontFamily: 'Inter, Arial, sans-serif',
+      fontFamily: '"Be Vietnam Pro", "Segoe UI", Arial, sans-serif',
       panes: {
         separatorColor: COLORS.border,
         separatorHoverColor: COLORS.grid,
@@ -2263,11 +2522,13 @@ function targetMoveText() {
 }
 
 function syncSignalFilterMenu() {
-  const visibleCount = [!hideProbabilitySignals, !hideAddSignals, !hideDiamondSignals].filter(Boolean).length;
+  const visibleCount = [!hideProbabilitySignals, !hideAddSignals].filter(Boolean).length;
   if (el.signalFilterButton) {
-    el.signalFilterButton.textContent = `Tín hiệu: ${visibleCount}/3`;
+    el.signalFilterButton.textContent = `Tín hiệu: ${visibleCount}/2`;
   }
   if (el.showProbabilitySignals) el.showProbabilitySignals.checked = !hideProbabilitySignals;
+  const weakCheckbox = document.querySelector('#showWeakSignalsCheckbox');
+  if (weakCheckbox) weakCheckbox.checked = showWeakSignals;
   if (el.showAddSignals) el.showAddSignals.checked = !hideAddSignals;
   if (el.showDiamondSignals) el.showDiamondSignals.checked = !hideDiamondSignals;
 }
@@ -2643,6 +2904,7 @@ function updateLastCandle(kline, limit) {
     currentCandles = currentCandles.slice(-limit);
   }
 
+  window.CraziiAlerts?.onPrice(liveCandle.close);
   return liveCandle;
 }
 
@@ -3063,6 +3325,8 @@ function startLiveStream(source, symbol, interval, limit, token) {
 }
 
 async function loadChart() {
+  chartTier = currentTier();
+  window.CraziiAlerts?.refresh();
   const symbol = el.symbol.value.trim().toUpperCase();
   const source = el.source.value;
   const token = el.token.value.trim();
@@ -3157,6 +3421,7 @@ async function loadTrendFrames(source, symbol, interval, token) {
   if (key !== trendFramesKey) trendFrames = {};
   trendFramesKey = key;
   window.clearTimeout(trendFramesTimer);
+  if (!isVipUser()) return;
   if (window.CraziiTrend?.settings.enabled !== false) {
     const frames = ['4h', '1h', '15m'].filter((name) => name !== interval);
     const results = await Promise.allSettled(frames.map((name) => fetchMarketCandles(source, symbol, name, 300, token)));
@@ -3287,13 +3552,16 @@ function clearHiddenSignalNotice() {
 function applySignalFilterChange() {
   hideProbabilitySignals = !Boolean(el.showProbabilitySignals?.checked);
   hideAddSignals = !Boolean(el.showAddSignals?.checked);
-  hideDiamondSignals = !Boolean(el.showDiamondSignals?.checked);
+  showWeakSignals = Boolean(document.querySelector('#showWeakSignalsCheckbox')?.checked);
+  window.localStorage.setItem('showWeakSignals', showWeakSignals ? '1' : '0');
   window.localStorage.setItem('hideProbabilitySignals', hideProbabilitySignals ? '1' : '0');
   window.localStorage.setItem('hideAddSignals', hideAddSignals ? '1' : '0');
-  window.localStorage.setItem('hideDiamondSignals', hideDiamondSignals ? '1' : '0');
   syncSignalFilterMenu();
   suppressNextSignalSend = true;
   clearHiddenSignalNotice();
+  // Which arrows are drawn depends on the signal types switched on (one arrow
+  // per move), so arrows from the previous setting must not stay on the chart.
+  persistentSignalMarkers.clear();
 
   if (currentCandles.length && currentDailyCandles.length) {
     renderComputed(currentCandles, currentDailyCandles, false);
@@ -3361,6 +3629,7 @@ el.signalFilterMenu?.addEventListener('click', (event) => {
   event.stopPropagation();
 });
 el.showProbabilitySignals?.addEventListener('change', applySignalFilterChange);
+document.querySelector('#showWeakSignalsCheckbox')?.addEventListener('change', applySignalFilterChange);
 el.showAddSignals?.addEventListener('change', applySignalFilterChange);
 el.showDiamondSignals?.addEventListener('change', applySignalFilterChange);
 el.advancedControlsButton?.addEventListener('click', (event) => {
@@ -3403,7 +3672,7 @@ window.addEventListener('orientationchange', () => {
   setAdvancedControlsOpen(false);
 });
 initSignalNoticeDrag();
-el.pushNotificationButton?.addEventListener('click', enableLockScreenPush);
+el.pushNotificationButton?.addEventListener('click', toggleSignalAlerts);
 el.hideSignal?.addEventListener('click', () => {
   signalNoticeCollapsed = true;
   syncSignalToggle(Boolean(latestSignalCopy));
@@ -3584,21 +3853,27 @@ el.loginForm?.addEventListener('submit', async (event) => {
 
 el.logout?.addEventListener('click', async () => {
   const sessionId = authState.sessionId;
+  if (!sessionId) {
+    openLogin();
+    return;
+  }
   clearAuthSession();
   syncAuthUi();
-  if (sessionId) {
-    try {
-      await authPost('/api/auth/logout', { sessionId });
-    } catch (error) {
-      console.warn(error);
-    }
+  reloadChartIfTierChanged();
+  try {
+    await authPost('/api/auth/logout', { sessionId });
+  } catch (error) {
+    console.warn(error);
   }
-  showLogin();
+});
+
+document.querySelector('#loginCloseButton')?.addEventListener('click', () => {
+  el.authScreen?.classList.add('hidden');
 });
 
 el.kickLoginAgain?.addEventListener('click', () => {
   el.sessionKickNotice?.classList.add('hidden');
-  bootApp();
+  openLogin();
 });
 
 el.adminButton?.addEventListener('click', async () => {
@@ -3662,6 +3937,14 @@ el.adminUsersSection?.addEventListener('click', async (event) => {
   if (action === 'delete') {
     if (!window.confirm('Xóa hẳn tài khoản này? Không khôi phục được.')) return;
     await adminPost('/api/auth/admin/delete-user', { userId });
+    return;
+  }
+
+  if (action === 'vip') {
+    await adminPost('/api/auth/admin/set-vip', {
+      userId,
+      enabled: button.dataset.enabled === '1',
+    });
     return;
   }
 

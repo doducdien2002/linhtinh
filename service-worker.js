@@ -6,13 +6,16 @@ self.addEventListener('push', (event) => {
     payload = { body: event.data ? event.data.text() : '' };
   }
 
-  const title = String(payload.title || 'CRAZII');
+  const title = String(payload.title || 'KIM CHỈ VÀNG');
   const options = {
     body: String(payload.body || 'Bạn có cập nhật tín hiệu giao dịch.'),
     icon: '/app-icon.png',
     badge: '/app-icon.png',
     tag: String(payload.tag || 'crazii-notification'),
     renotify: true,
+    silent: false,
+    vibrate: [200, 100, 200],
+    requireInteraction: payload.requireInteraction === true,
     data: { url: String(payload.url || '/') },
   };
   event.waitUntil(self.registration.showNotification(title, options));

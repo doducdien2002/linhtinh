@@ -6,11 +6,12 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="CRAZII" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <title>XAUUSD.ca KIM CHI VANG Indicator</title>
+    <title>KIM CHỈ VÀNG · XAUUSD</title>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/app-icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="stylesheet" href="./styles.css?v=20261217-sketch1" />
+    <link rel="stylesheet" href="./fonts/fonts.css?v=1" />
+    <link rel="stylesheet" href="./styles.css?v=20261218-notify1" />
     <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.1.0/dist/lightweight-charts.standalone.production.js"></script>
     <style>
       .admin-tabs { display: flex; gap: 8px; margin-bottom: 12px; }
@@ -74,7 +75,7 @@
           </div>
           <div class="signal-filter">
             <button id="signalFilterButton" class="signal-filter-button" type="button" aria-expanded="false">
-              Tín hiệu: 3/3
+              Tín hiệu: 0/2
             </button>
             <div id="signalFilterMenu" class="signal-filter-menu hidden">
               <label>
@@ -85,9 +86,9 @@
                 <input id="showAddSignalsCheckbox" type="checkbox" />
                 <span>Tín hiệu ADD</span>
               </label>
-              <label>
-                <input id="showDiamondSignalsCheckbox" type="checkbox" />
-                <span>Kim cương</span>
+              <label class="signal-filter-weak" title="Mặc định chỉ hiện sóng hội tụ chuẩn (có volume vào thật)">
+                <input id="showWeakSignalsCheckbox" type="checkbox" />
+                <span>Hiện cả sóng chưa chuẩn</span>
               </label>
             </div>
           </div>
@@ -102,22 +103,22 @@
           <div class="rt-control">
             <button id="buySellToggleButton" class="rt-toggle buysell-toggle active" type="button" title="Bật / tắt mũi tên BUY · SELL trên chart" aria-pressed="true"><span class="buysell-dot buy"></span><span class="buysell-dot sell"></span>BUY/SELL</button>
           </div>
-          <button class="icon-button" type="button" data-action="fit" aria-label="Fit chart">&#x2922;</button>
-          <button class="icon-button" type="button" data-action="zoom-out" aria-label="Zoom out">&#8722;</button>
-          <button class="icon-button" type="button" data-action="zoom-in" aria-label="Zoom in">+</button>
-          <button id="reloadButton" class="icon-button" type="button" aria-label="Reload">&#8635;</button>
+          <button class="icon-button" type="button" data-action="fit" aria-label="Vừa khung" title="Vừa khung">&#x2922;</button>
+          <button class="icon-button" type="button" data-action="zoom-out" aria-label="Thu nhỏ" title="Thu nhỏ">&#8722;</button>
+          <button class="icon-button" type="button" data-action="zoom-in" aria-label="Phóng to" title="Phóng to">+</button>
+          <button id="reloadButton" class="icon-button" type="button" aria-label="Tải lại" title="Tải lại">&#8635;</button>
           <button id="pushNotificationButton" class="icon-button" type="button" aria-label="Bật thông báo màn hình khóa" title="Bật thông báo màn hình khóa" disabled>&#128276;</button>
-          <button class="icon-button" type="button" data-action="fullscreen" aria-label="Fullscreen">&#9974;</button>
+          <button id="priceAlertButton" class="icon-button" type="button" aria-label="Cảnh báo giá" title="Cảnh báo giá: báo về điện thoại khi giá chạm mức" aria-expanded="false" aria-controls="priceAlertPanel">&#9200;</button>
+          <button class="icon-button" type="button" data-action="fullscreen" aria-label="Toàn màn hình" title="Toàn màn hình">&#9974;</button>
           <button id="learnButton" class="learn-open-button" type="button" data-learn-open hidden title="Khóa học">&#128218; Học</button>
           <button id="signalToggleButton" class="signal-toggle-button signal-state-empty" type="button" title="Chưa có kèo">TÍN HIỆU</button>
-          <input id="tokenInput" class="toolbar-token-input" placeholder="API key TwelveData (nếu dùng)" title="API key TwelveData" spellcheck="false" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="off" />
-          <button id="advancedControlsButton" class="icon-button settings-toggle-button" type="button" aria-label="Cai dat" aria-expanded="false" aria-controls="advancedControlsPanel">&#9881;</button>
+          <button id="advancedControlsButton" class="icon-button settings-toggle-button" type="button" aria-label="Cài đặt" title="Cài đặt" aria-expanded="false" aria-controls="advancedControlsPanel">&#9881;</button>
         </div>
 
         <div class="account-actions">
           <button id="adminButton" class="account-button hidden" type="button">QL TK</button>
           <span id="accountName" class="account-name">...</span>
-          <button id="logoutButton" class="account-button" type="button">Thoat</button>
+          <button id="logoutButton" class="account-button" type="button">Thoát</button>
         </div>
 
         <div id="advancedControlsPanel" class="control-hidden hidden" aria-label="Advanced controls">
@@ -128,6 +129,10 @@
               <option value="twelvedata">TwelveData XAU Live</option>
               <option value="tradingview" selected>TradingView OANDA thử nghiệm</option>
             </select>
+          </label>
+          <label class="market-feed-control token-control">
+            <span>API key</span>
+            <input id="tokenInput" class="toolbar-token-input" placeholder="TwelveData (nếu dùng)" title="API key TwelveData" spellcheck="false" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="off" />
           </label>
           <select id="intervalSelect">
             <option value="1m">1m</option>
@@ -149,13 +154,13 @@
             <option value="2000">2000</option>
             <option value="5000">5000</option>
           </select>
-          <label class="op-adjust-control" title="Nhap +3/-3 de bu lech, hoac nhap thang OP mau nhu 4077">
-            <span>Can OP</span>
+          <label class="op-adjust-control" title="Nhập +3/-3 để bù lệch, hoặc nhập thẳng OP mẫu như 4077">
+            <span>Căn OP</span>
             <input id="opOffsetInput" value="0" type="number" step="0.01" placeholder="+3 / 4077" spellcheck="false" />
           </label>
-          <button id="resetOpOffsetButton" class="op-reset-button" type="button" title="Dua can OP ve 0">0</button>
+          <button id="resetOpOffsetButton" class="op-reset-button" type="button" title="Đưa căn OP về 0">0</button>
           <div class="level-visibility-control">
-            <span>Duong gia</span>
+            <span>Đường giá</span>
             <div class="level-visibility-grid">
               <label><input class="level-visibility-checkbox" type="checkbox" data-level-key="price" /><span>Price</span></label>
               <label><input class="level-visibility-checkbox" type="checkbox" data-level-key="op" /><span>OP</span></label>
@@ -182,10 +187,14 @@
       <section class="chart-frame">
         <div id="chart"></div>
         <div class="watermark">
-          <strong>KIM CHI VANG</strong><span></span>
+          <strong>KIM CHỈ VÀNG</strong><span></span>
         </div>
         <div id="ksiTitle" class="pane-label ksi-label">BOYS SELLING</div>
         <div id="kcxTitle" class="pane-label kcx-label">BEARISHNESS</div>
+        <button id="vipPaneLock" class="vip-pane-lock" type="button" data-vip-lock hidden>
+          <span class="vip-pane-icon" aria-hidden="true">🔒</span>
+          <span><strong>Chỉ báo BOYS SELLING · BEARISHNESS</strong><small>Dành cho thành viên VIP. Bấm để mở khóa.</small></span>
+        </button>
         <div id="candleCountdown" class="candle-countdown" aria-live="off">Nến --:--</div>
         <div id="status" class="status-pill">Loading real market data...</div>
         <aside id="signalNotice" class="signal-notice signal-collapsed" aria-live="polite">
@@ -224,6 +233,7 @@
 
     <section id="authScreen" class="auth-screen">
       <form id="loginForm" class="login-panel">
+        <button id="loginCloseButton" class="login-close" type="button" aria-label="Đóng, xem chart không cần đăng nhập" title="Xem chart không cần đăng nhập">&times;</button>
         <div class="login-brand">
           <span class="login-logo">KC</span>
           <div>
@@ -269,6 +279,51 @@
           <small>Lần đầu đăng nhập Google, tài khoản cần admin duyệt mới vào được.</small>
         </div>
       </form>
+    </section>
+
+    <section id="priceAlertPanel" class="price-alert-panel hidden" role="dialog" aria-label="Cảnh báo giá">
+      <header class="pa-head">
+        <strong>⏰ Cảnh báo giá</strong>
+        <span id="priceAlertSymbol" class="pa-symbol">XAUUSD</span>
+        <button type="button" class="pa-close" data-alert-close aria-label="Đóng">&times;</button>
+      </header>
+      <form id="priceAlertForm" class="pa-form">
+        <label>
+          <span>Báo khi giá chạm</span>
+          <input id="priceAlertPrice" type="text" inputmode="decimal" autocomplete="off" required />
+        </label>
+        <label>
+          <span>Ghi chú</span>
+          <input id="priceAlertNote" maxlength="80" autocomplete="off" placeholder="VD: chạm kháng cự H1" />
+        </label>
+        <button type="submit">Thêm cảnh báo</button>
+      </form>
+      <p class="pa-hint">Mẹo: khi bảng này đang mở, bấm vào chart để lấy mức giá tại đó.</p>
+      <div id="priceAlertError" class="pa-error"></div>
+      <ul id="priceAlertList" class="pa-list"></ul>
+      <div id="priceAlertPush" class="price-alert-push"></div>
+    </section>
+
+    <section id="vipModal" class="vip-modal hidden" role="dialog" aria-modal="true" aria-labelledby="vipModalTitle">
+      <div class="vip-card">
+        <button type="button" class="vip-close" data-vip-close aria-label="Đóng">&times;</button>
+        <span class="vip-badge">VIP</span>
+        <h2 id="vipModalTitle">Mở khóa đầy đủ KIM CHỈ VÀNG</h2>
+        <p id="vipModalLead"></p>
+        <ul class="vip-features">
+          <li>Mũi tên BUY / SELL và trạng thái kèo TÍN HIỆU</li>
+          <li>Xu hướng nhiều khung và bảng Nhận định</li>
+          <li>Vùng RT, đường giá KTR, OP, Pivot</li>
+          <li>Chỉ báo BOYS SELLING · BEARISHNESS</li>
+          <li>Thông báo kèo về điện thoại</li>
+          <li>Khóa học 42 bài có video minh họa</li>
+        </ul>
+        <div class="vip-actions">
+          <button type="button" id="vipPrimaryButton" class="vip-primary">Đăng nhập / Đăng ký</button>
+          <a id="vipContactLink" class="vip-secondary hidden" target="_blank" rel="noopener">Liên hệ admin</a>
+        </div>
+        <small id="vipModalNote" class="vip-note"></small>
+      </div>
     </section>
 
     <section id="sessionKickNotice" class="session-kick hidden" role="alert">
@@ -330,7 +385,7 @@
     <script src="./drawing-tools.js?v=20261217-draw"></script>
     <script src="./rt-zones.js?v=20261217-rt2"></script>
     <script src="./trend-structure.js?v=20261217-trend11"></script>
-    <script src="./app.js?v=20261217-learn7"></script>
+    <script src="./app.js?v=20261218-notify1"></script>
     <section id="learnPanel" class="learn-panel" hidden aria-label="Khóa học">
       <header class="learn-top">
         <button type="button" class="learn-icon" data-learn="back" aria-label="Danh sách bài" hidden>&#8592;</button>
@@ -340,7 +395,8 @@
       </header>
       <div class="learn-body"></div>
     </section>
-    <script src="./learn.js?v=20261217-sketch1"></script>
-    <script src="./mobile-layout.js?v=20261217-learn1"></script>
+    <script src="./price-alerts.js?v=20261218-notify1"></script>
+    <script src="./learn.js?v=20261218-ui1"></script>
+    <script src="./mobile-layout.js?v=20261218-alert1"></script>
   </body>
 </html>

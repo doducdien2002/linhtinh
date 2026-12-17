@@ -4,12 +4,13 @@ CRAZII gửi thông báo đẩy của trình duyệt như một thông báo ứn
 
 ## Cấu hình máy chủ
 
-1. Tạo cặp khóa VAPID một lần bằng `npx web-push generate-vapid-keys --json`.
-2. Cấu hình các biến môi trường khi chạy máy chủ:
-   - `VAPID_PUBLIC_KEY`: khóa public trong kết quả.
-   - `VAPID_PRIVATE_KEY`: khóa private trong kết quả; giữ bí mật.
-   - `VAPID_SUBJECT`: địa chỉ liên hệ dạng `mailto:you@example.com`.
-3. Chạy CRAZII trên HTTPS và dùng Firestore đã cấu hình như hiện tại.
+Không cần làm gì: lần đầu chạy, máy chủ tự tạo cặp khóa VAPID và lưu trong Firestore (collection `craziiConfig`, document `webPush`). Đừng xóa document này: đổi khóa sẽ làm mọi thiết bị đã bật thông báo phải bật lại.
+
+Muốn tự quản lý khóa thì đặt cả `VAPID_PUBLIC_KEY` và `VAPID_PRIVATE_KEY` (tạo bằng `npx web-push generate-vapid-keys --json`); khi đó máy chủ dùng khóa trong biến môi trường. `VAPID_SUBJECT` mặc định là `https://www.kimchivang.net`.
+
+## Thông báo kèo
+
+Mỗi khi nến 5m XAUUSD đóng mà có kèo BUY/SELL mới được vẽ trên chart, máy chủ gửi thông báo (Entry, SL, TP1–TP3) cho mọi thành viên VIP đã bấm 🔔 để bật, kể cả khi họ đã tắt web.
 
 ## Bật trên điện thoại
 

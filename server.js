@@ -34,6 +34,9 @@ const telegramDeliveriesCollectionName = process.env.FIRESTORE_DELIVERIES_COLLEC
 const telegramSignalsCollectionName = process.env.FIRESTORE_SIGNALS_COLLECTION || 'telegramSignals';
 const pushSubscriptionsCollectionName = process.env.FIRESTORE_PUSH_SUBSCRIPTIONS_COLLECTION || 'craziiPushSubscriptions';
 const pushDeliveriesCollectionName = process.env.FIRESTORE_PUSH_DELIVERIES_COLLECTION || 'craziiPushDeliveries';
+const priceAlertsCollectionName = process.env.FIRESTORE_PRICE_ALERTS_COLLECTION || 'craziiPriceAlerts';
+const signalAlertPrefsCollectionName = process.env.FIRESTORE_SIGNAL_ALERT_PREFS_COLLECTION || 'craziiSignalAlertPrefs';
+const signalBroadcastsCollectionName = process.env.FIRESTORE_SIGNAL_BROADCASTS_COLLECTION || 'craziiSignalBroadcasts';
 const authCacheTtlMs = Number(process.env.AUTH_CACHE_TTL_MS || 5000);
 // Google sign-in (Google Identity Services). Create an OAuth client of type
 // "Web application" in Google Cloud Console, add the site's origin to
@@ -84,8 +87,9 @@ const contentTypes = {
   '.ico': 'image/x-icon',
   '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.woff2': 'font/woff2',
 };
-const servableExtensions = new Set(['.html', '.css', '.js', '.svg', '.png', '.ico', '.webmanifest']);
+const servableExtensions = new Set(['.html', '.css', '.js', '.svg', '.png', '.ico', '.webmanifest', '.woff2']);
 
 function securityHeaders(type) {
   const headers = {
@@ -359,6 +363,41 @@ async function requireAuthenticatedRequest(req, res) {
   }
 }
 
+// Market data is public (guests can watch the chart). A session, when sent
+// and still valid, identifies a member; otherwise the request is a guest's.
+async function optionalAuthenticatedRequest(req) {
+  const sessionId = String(req.headers['x-session-id'] || requestQueryValue(req, 'sessionId') || '').trim();
+  if (!sessionId) return null;
+  try {
+    return await resolveSession(await loadAuthStore(), { sessionId }, req);
+  } catch (error) {
+    return null;
+  }
+}
+
+// Guests share no account, so each IP gets a modest budget of market-data
+// requests (a chart load is ~3 requests, then it lives on the WebSocket).
+const guestRequestWindowMs = 60000;
+const guestRequestLimit = 90;
+const guestRequestLog = new Map();
+
+function guestRateLimited(req) {
+  const ip = requestIp(req) || 'unknown';
+  const now = Date.now();
+  const entry = guestRequestLog.get(ip);
+  if (!entry || now - entry.start > guestRequestWindowMs) {
+    guestRequestLog.set(ip, { start: now, count: 1 });
+    if (guestRequestLog.size > 5000) {
+      for (const [key, value] of guestRequestLog) {
+        if (now - value.start > guestRequestWindowMs) guestRequestLog.delete(key);
+      }
+    }
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > guestRequestLimit;
+}
+
 function loadLegacyAuthStore() {
   try {
     if (!fs.existsSync(authStorePath)) return null;
@@ -395,9 +434,20 @@ async function saveAuthStore(store) {
   await runtimeDoc(authStoreDocName).set(store, { merge: false });
 }
 
-// The learning area (Học) is only for accounts the admin has granted it to.
+// Three tiers: a guest (no account) and an ordinary member only see the live
+// price chart; a VIP member (granted by an admin) gets every signal tool and
+// the course. Admins are always VIP.
+function hasVip(user) {
+  return user?.role === 'admin' || user?.vip === true;
+}
+
+function vipRequiredError() {
+  return sessionError(403, 'Tính năng dành cho thành viên VIP.', 'vip_required');
+}
+
+// The learning area (Học) is for VIP members and accounts granted the course.
 function hasCourseAccess(user) {
-  return user?.role === 'admin' || user?.courseAccess === true;
+  return hasVip(user) || user?.courseAccess === true;
 }
 
 function sanitizeUser(user, includeAdminFields = false) {
@@ -411,12 +461,15 @@ function sanitizeUser(user, includeAdminFields = false) {
     email: user.email || '',
     provider: user.googleSub ? 'google' : 'password',
     courseAccess: hasCourseAccess(user),
+    vip: hasVip(user),
   };
 
   if (!includeAdminFields) return safeUser;
 
   return {
     ...safeUser,
+    vipGranted: user.vip === true,
+    courseGranted: user.courseAccess === true,
     activeSessionId: user.activeSessionId || '',
     activeDeviceId: user.activeDeviceId || '',
     activeDeviceName: user.activeDeviceName || '',
@@ -847,8 +900,14 @@ function tooManyRegistrations(req) {
   return false;
 }
 
+// Where an ordinary member asks to become VIP (a Zalo / Telegram / Facebook
+// link). Optional; without it the VIP dialog just says to contact the admin.
+const vipContactUrl = /^https:\/\//.test(String(process.env.VIP_CONTACT_URL || '').trim())
+  ? String(process.env.VIP_CONTACT_URL).trim()
+  : '';
+
 async function handleAuthConfig(req, res) {
-  sendJson(res, 200, { ok: true, googleClientId, registrationOpen });
+  sendJson(res, 200, { ok: true, googleClientId, registrationOpen, vipContactUrl });
 }
 
 async function handleAuthRegister(req, res) {
@@ -1183,6 +1242,19 @@ async function handleAuthAdmin(req, res, url) {
       return;
     }
 
+    if (url.pathname === '/api/auth/admin/set-vip') {
+      const user = store.users.find((item) => item.id === String(payload.userId || ''));
+      if (!user) {
+        sendJson(res, 404, { ok: false, error: 'Không tìm thấy tài khoản.' });
+        return;
+      }
+      user.vip = payload.enabled === true;
+      user.vipGrantedAt = user.vip ? nowIso() : '';
+      await saveAuthStore(store);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
     if (url.pathname === '/api/auth/admin/list-devices') {
       sendJson(res, 200, { ok: true, devices: await listDevices(), currentDeviceId: deviceFingerprint(req) });
       return;
@@ -1285,12 +1357,54 @@ function handleAuth(req, res, url) {
   sendJson(res, 404, { ok: false, error: 'Auth endpoint not found' });
 }
 
+// Web Push keys: the VAPID_* environment variables when all are set;
+// otherwise the server makes a key pair once and keeps it in Firestore, so
+// nobody has to copy a private key around. Keep the pair: replacing it
+// silently cuts every device that already switched notifications on.
+const webPushConfigCollectionName = process.env.FIRESTORE_CONFIG_COLLECTION || 'craziiConfig';
+const defaultVapidSubject = 'https://www.kimchivang.net';
+let storedWebPushKeys = null;
+let webPushKeysLoading = null;
+
 function webPushConfig() {
-  return {
+  const fromEnv = {
     publicKey: String(process.env.VAPID_PUBLIC_KEY || '').trim(),
     privateKey: String(process.env.VAPID_PRIVATE_KEY || '').trim(),
     subject: String(process.env.VAPID_SUBJECT || '').trim(),
   };
+  if (fromEnv.publicKey && fromEnv.privateKey) {
+    return { ...fromEnv, subject: fromEnv.subject || defaultVapidSubject };
+  }
+  if (storedWebPushKeys) {
+    return { ...storedWebPushKeys, subject: fromEnv.subject || storedWebPushKeys.subject || defaultVapidSubject };
+  }
+  return fromEnv;
+}
+
+async function ensureWebPushKeys() {
+  if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) return;
+  if (storedWebPushKeys) return;
+  if (webPushKeysLoading) return webPushKeysLoading;
+  webPushKeysLoading = (async () => {
+    const db = getFirestore();
+    if (!db) return;
+    const ref = db.collection(webPushConfigCollectionName).doc('webPush');
+    const saved = await ref.get();
+    const data = saved.exists ? saved.data() : null;
+    if (data?.publicKey && data?.privateKey) {
+      storedWebPushKeys = { publicKey: data.publicKey, privateKey: data.privateKey, subject: data.subject || defaultVapidSubject };
+      return;
+    }
+    const keys = require('web-push').generateVAPIDKeys();
+    storedWebPushKeys = { publicKey: keys.publicKey, privateKey: keys.privateKey, subject: defaultVapidSubject };
+    await ref.set({ ...storedWebPushKeys, createdAt: nowIso() });
+    console.log('Created Web Push keys and saved them in Firestore.');
+  })().catch((error) => {
+    console.warn(`Web Push keys not ready: ${error.message}`);
+  }).finally(() => {
+    webPushKeysLoading = null;
+  });
+  return webPushKeysLoading;
 }
 
 let webPushClient = null;
@@ -1311,6 +1425,7 @@ function getWebPushClient() {
 async function sendWebPushToUser(ownerId, notification, deliveryId = '') {
   const userId = String(ownerId || '').trim();
   if (!userId) return 0;
+  await ensureWebPushKeys();
   const client = getWebPushClient();
   if (!client) return 0;
   const db = getFirestore();
@@ -1325,10 +1440,11 @@ async function sendWebPushToUser(ownerId, notification, deliveryId = '') {
   const snapshot = await db.collection(pushSubscriptionsCollectionName).where('ownerId', '==', userId).get();
   if (snapshot.empty) return 0;
   const payload = JSON.stringify({
-    title: String(notification?.title || 'CRAZII').slice(0, 100),
+    title: String(notification?.title || 'KIM CHỈ VÀNG').slice(0, 100),
     body: String(notification?.body || '').slice(0, 1200),
     url: String(notification?.url || '/').slice(0, 300),
     tag: normalizedDeliveryId ? 'crazii-' + deliveryDocumentId(normalizedDeliveryId) : 'crazii-notification',
+    requireInteraction: notification?.requireInteraction === true,
   });
   let sentCount = 0;
   await Promise.all(snapshot.docs.map(async (document) => {
@@ -1338,11 +1454,13 @@ async function sendWebPushToUser(ownerId, notification, deliveryId = '') {
       await client.sendNotification(subscription, payload, { TTL: 60, urgency: 'high' });
       sentCount += 1;
     } catch (error) {
-      if (error.statusCode === 404 || error.statusCode === 410) {
+      // 404/410: the device unsubscribed. 401/403: the subscription was made
+      // with another key pair. Either way it can never be delivered again.
+      if ([401, 403, 404, 410].includes(error.statusCode)) {
         await document.ref.delete().catch(() => {});
         return;
       }
-      console.warn('Web push delivery failed for ' + userId + ': ' + error.message);
+      console.warn('Web push delivery failed for ' + userId + ': ' + (error.statusCode || '') + ' ' + error.message);
     }
   }));
   if (deliveryRef && sentCount > 0) {
@@ -1363,7 +1481,7 @@ async function sendUserNotifications(ownerId, text, deliveryId = '') {
   let pushError = null;
   try {
     pushSent = await sendWebPushToUser(ownerId, {
-      title: 'CRAZII · Tín hiệu giao dịch',
+      title: 'KIM CHỈ VÀNG · Tín hiệu giao dịch',
       body: String(text || '').trim(),
       url: '/',
     }, deliveryId);
@@ -1383,6 +1501,7 @@ async function sendUserNotifications(ownerId, text, deliveryId = '') {
 
 async function handlePushApi(req, res, url) {
   if (url.pathname === '/api/push/config' && req.method === 'GET') {
+    await ensureWebPushKeys();
     const config = webPushConfig();
     sendJson(res, 200, {
       ok: true,
@@ -1404,6 +1523,7 @@ async function handlePushApi(req, res, url) {
     const payload = await readJsonBody(req);
     const auth = await resolveSession(await loadAuthStore(), payload, req);
     const db = requireFirestore();
+    if (url.pathname === '/api/push/subscribe' && !hasVip(auth.user)) throw vipRequiredError();
     if (url.pathname === '/api/push/subscribe') {
       const subscription = payload.subscription;
       const endpoint = String(subscription?.endpoint || '').trim();
@@ -1434,7 +1554,7 @@ async function handlePushApi(req, res, url) {
       return;
     }
     const sent = await sendWebPushToUser(auth.user.id, {
-      title: 'CRAZII · Thông báo đã bật',
+      title: 'KIM CHỈ VÀNG · Thông báo đã bật',
       body: 'Điện thoại này đã sẵn sàng nhận tín hiệu giao dịch.',
       url: '/',
     }, 'test:' + Date.now());
@@ -1512,6 +1632,7 @@ async function sendTelegramMessage(req, res) {
   try {
     const payload = await readJsonBody(req);
     const auth = await resolveSession(await loadAuthStore(), payload, req);
+    if (!hasVip(auth.user)) throw vipRequiredError();
     const delivered = await sendUserNotifications(auth.user.id, payload.text, payload.deliveryId);
     sendJson(res, 200, { ok: true, ...delivered });
   } catch (error) {
@@ -1639,6 +1760,7 @@ async function handleTradeSignals(req, res, url) {
   try {
     const payload = await readJsonBody(req);
     const auth = await resolveSession(await loadAuthStore(), payload, req);
+    if (!hasVip(auth.user)) throw vipRequiredError();
     const db = requireFirestore();
 
     if (url.pathname === '/api/signals/next-number') {
@@ -1912,6 +2034,297 @@ function tradingViewSymbol(symbol) {
   return normalized.includes(':') ? normalized : `FX_IDC:${normalized}`;
 }
 
+// --- Signal notifications -------------------------------------------------------
+// When a 5m XAUUSD candle closes with a new drawn (grade A) BUY/SELL arrow, the
+// server pushes it with Entry / SL / TP1-3 to every VIP member who switched
+// signal notifications on, even with the site closed. Levels use the same
+// rule as the chart's signal panel (tradeLevelsFromEntry in app.js).
+const SIGNAL_SCAN_SYMBOL = 'XAUUSD';
+const SIGNAL_SCAN_INTERVAL = '5m';
+const SIGNAL_SCAN_SECONDS = 300;
+const TRADE_ENTRY_RANGE_MOVE = 4;
+const TRADE_SL_BUFFER_MOVE = 7;
+let lastSignalScanBucket = null;
+let signalScanRunning = false;
+
+function signalTradeLevels(entry, isBuy) {
+  const entryLow = isBuy ? entry - TRADE_ENTRY_RANGE_MOVE : entry;
+  const entryHigh = isBuy ? entry : entry + TRADE_ENTRY_RANGE_MOVE;
+  const base = isBuy ? entryHigh : entryLow;
+  const step = isBuy ? 1 : -1;
+  return {
+    entryText: isBuy
+      ? `${formatAlertPrice(entryHigh)} - ${formatAlertPrice(entryLow)}`
+      : `${formatAlertPrice(entryLow)} - ${formatAlertPrice(entryHigh)}`,
+    sl: isBuy ? entryLow - TRADE_SL_BUFFER_MOVE : entryHigh + TRADE_SL_BUFFER_MOVE,
+    tp1: base + step * 5,
+    tp2: base + step * 10,
+    tp3: base + step * 15,
+  };
+}
+
+async function signalAlertRecipients(db) {
+  const snapshot = await db.collection(signalAlertPrefsCollectionName).where('enabled', '==', true).get();
+  if (snapshot.empty) return [];
+  const store = await loadAuthStore();
+  return snapshot.docs
+    .map((document) => document.data()?.userId)
+    .filter((userId) => {
+      const user = store.users.find((item) => item.id === userId);
+      return user && user.enabled !== false && userStatus(user) === 'active' && hasVip(user);
+    });
+}
+
+async function scanForNewSignal() {
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const bucket = Math.floor(nowSeconds / SIGNAL_SCAN_SECONDS);
+  // Scan once per candle, a few seconds after it closed.
+  if (signalScanRunning || bucket === lastSignalScanBucket || nowSeconds % SIGNAL_SCAN_SECONDS < 4) return;
+  // SIGNAL_SCAN_TEST=1 (local testing only): wait 45s after start so a test
+  // browser can subscribe, then resend the latest drawn arrow.
+  const testMode = process.env.SIGNAL_SCAN_TEST === '1';
+  if (testMode && process.uptime() < 45) return;
+  const db = getFirestore();
+  if (!db) return;
+  signalScanRunning = true;
+  try {
+    const [candles, daily] = await Promise.all([
+      fetchTradingViewHistory(SIGNAL_SCAN_SYMBOL, SIGNAL_SCAN_INTERVAL, 1000),
+      fetchTradingViewHistory(SIGNAL_SCAN_SYMBOL, '1d', 300),
+    ]);
+    const closed = candles.filter((candle) => candle.time + SIGNAL_SCAN_SECONDS <= nowSeconds);
+    if (closed.length < 300) throw new Error('not enough candles');
+    lastSignalScanBucket = bucket;
+
+    const levels = computeLevels(closed, daily, SIGNAL_SCAN_INTERVAL, 0);
+    const { markers } = computeIndicators(closed, levels, { interval: SIGNAL_SCAN_INTERVAL, hideDiamondSignals: true });
+    const marker = [...markers].reverse().find((item) => (
+      (testMode || item.index === closed.length - 1)
+      && item.grade === 'A'
+      && (item.kind === 'buy-arrow' || item.kind === 'sell-arrow')
+    ));
+    if (!marker) return;
+
+    const isBuy = marker.kind === 'buy-arrow';
+    const side = isBuy ? 'BUY' : 'SELL';
+    const broadcastId = `${SIGNAL_SCAN_SYMBOL}-${SIGNAL_SCAN_INTERVAL}-${marker.time}-${side}`;
+    const broadcastRef = db.collection(signalBroadcastsCollectionName).doc(broadcastId);
+    if (!testMode && (await broadcastRef.get()).exists) return;
+
+    const entry = Number.isFinite(Number(marker.entry)) ? Number(marker.entry) : closed.at(-1).close;
+    const trade = signalTradeLevels(entry, isBuy);
+    const notification = {
+      title: `${isBuy ? '🟢' : '🔴'} ${side} ${SIGNAL_SCAN_SYMBOL} · M5`,
+      body: [
+        `Entry: ${trade.entryText}`,
+        `SL: ${formatAlertPrice(trade.sl)}`,
+        `TP1: ${formatAlertPrice(trade.tp1)} · TP2: ${formatAlertPrice(trade.tp2)} · TP3: ${formatAlertPrice(trade.tp3)}`,
+      ].join('\n'),
+      url: '/',
+      requireInteraction: true,
+    };
+    await broadcastRef.set({ id: broadcastId, side, entry, ...trade, time: marker.time, createdAt: nowIso() });
+    const recipients = await signalAlertRecipients(db);
+    let sent = 0;
+    for (const userId of recipients) {
+      try {
+        sent += await sendWebPushToUser(userId, notification, testMode ? '' : `signal:${broadcastId}`);
+      } catch (error) {
+        console.warn(`Signal push failed for ${userId}: ${error.message}`);
+      }
+    }
+    console.log(`Signal ${broadcastId}: pushed to ${sent} device(s) of ${recipients.length} member(s).`);
+    if (testMode) console.log(`${notification.title}\n${notification.body}`);
+  } catch (error) {
+    console.warn(`Signal scan failed: ${error.message}`);
+  } finally {
+    signalScanRunning = false;
+  }
+}
+
+async function handleSignalAlertPrefs(req, res) {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { ok: false, error: 'Method not allowed' });
+    return;
+  }
+  if (rejectCrossOrigin(req, res)) return;
+  try {
+    const payload = await readJsonBody(req);
+    const auth = await resolveSession(await loadAuthStore(), payload, req);
+    if (!hasVip(auth.user)) throw vipRequiredError();
+    const ref = requireFirestore().collection(signalAlertPrefsCollectionName).doc(auth.user.id);
+    if (typeof payload.enabled === 'boolean') {
+      await ref.set({ userId: auth.user.id, enabled: payload.enabled, updatedAt: nowIso() }, { merge: true });
+    }
+    const saved = await ref.get();
+    sendJson(res, 200, { ok: true, enabled: saved.exists && saved.data()?.enabled === true });
+  } catch (error) {
+    sendJson(res, error.status || 400, { ok: false, error: error.message || 'Không lưu được cài đặt thông báo.', reason: error.reason });
+  }
+}
+
+// --- Price alerts ------------------------------------------------------------
+// A VIP member sets a price; when the live TradingView quote reaches it the
+// server sends a Web Push to that member's devices, even with the site closed.
+const priceAlertLimitPerUser = 20;
+const priceAlerts = new Map(); // id -> alert (active ones only)
+const priceAlertWatchers = new Map(); // tv symbol -> watcher function
+let priceAlertsLoaded = false;
+
+function formatAlertPrice(value) {
+  const number = Number(value);
+  const digits = Math.abs(number) >= 100 ? 2 : 5;
+  return number.toFixed(digits);
+}
+
+function publicPriceAlert(alert) {
+  return {
+    id: alert.id,
+    symbol: alert.symbol,
+    price: alert.price,
+    direction: alert.direction,
+    note: alert.note || '',
+    createdAt: alert.createdAt,
+  };
+}
+
+function syncPriceAlertWatchers() {
+  const needed = new Set([...priceAlerts.values()].map((alert) => tradingViewSymbol(alert.symbol)));
+  for (const [tvSymbol, watcher] of priceAlertWatchers) {
+    if (needed.has(tvSymbol)) continue;
+    const stream = tradingViewStreams.get(tvSymbol);
+    stream?.watchers.delete(watcher);
+    priceAlertWatchers.delete(tvSymbol);
+    stopTradingViewStreamIfIdle(stream);
+  }
+  for (const alert of priceAlerts.values()) {
+    const tvSymbol = tradingViewSymbol(alert.symbol);
+    if (priceAlertWatchers.has(tvSymbol)) continue;
+    const watcher = (price) => checkPriceAlerts(tvSymbol, price);
+    priceAlertWatchers.set(tvSymbol, watcher);
+    try {
+      getTradingViewStream(alert.symbol).watchers.add(watcher);
+    } catch (error) {
+      priceAlertWatchers.delete(tvSymbol);
+      console.warn(`Price alert stream failed for ${alert.symbol}: ${error.message}`);
+    }
+  }
+}
+
+async function loadPriceAlerts() {
+  const db = getFirestore();
+  if (!db) return;
+  try {
+    const snapshot = await db.collection(priceAlertsCollectionName).where('active', '==', true).get();
+    for (const document of snapshot.docs) {
+      const alert = document.data();
+      if (alert?.id && Number.isFinite(Number(alert.price))) priceAlerts.set(alert.id, alert);
+    }
+    priceAlertsLoaded = true;
+    syncPriceAlertWatchers();
+    if (priceAlerts.size) console.log(`Watching ${priceAlerts.size} price alert(s).`);
+  } catch (error) {
+    console.warn(`Price alerts not loaded: ${error.message}`);
+  }
+}
+
+function checkPriceAlerts(tvSymbol, price) {
+  for (const alert of priceAlerts.values()) {
+    if (alert.firing || tradingViewSymbol(alert.symbol) !== tvSymbol) continue;
+    const reached = alert.direction === 'above' ? price >= alert.price : price <= alert.price;
+    if (!reached) continue;
+    alert.firing = true;
+    firePriceAlert(alert, price).catch((error) => {
+      alert.firing = false;
+      console.warn(`Price alert ${alert.id} failed: ${error.message}`);
+    });
+  }
+}
+
+async function firePriceAlert(alert, price) {
+  priceAlerts.delete(alert.id);
+  syncPriceAlertWatchers();
+  const triggeredAt = nowIso();
+  const db = getFirestore();
+  if (db) {
+    await db.collection(priceAlertsCollectionName).doc(alert.id).set(
+      { active: false, triggeredAt, triggerPrice: price },
+      { merge: true },
+    );
+  }
+  const arrow = alert.direction === 'above' ? '▲' : '▼';
+  const body = [
+    `${arrow} ${alert.symbol} đã chạm ${formatAlertPrice(alert.price)} (giá hiện tại ${formatAlertPrice(price)}).`,
+    alert.note ? `Ghi chú: ${alert.note}` : '',
+  ].filter(Boolean).join('\n');
+  await sendWebPushToUser(alert.ownerId, {
+    title: `⏰ Cảnh báo giá ${alert.symbol}`,
+    body,
+    url: '/',
+    requireInteraction: true,
+  }, `alert:${alert.id}`);
+}
+
+async function handlePriceAlertsApi(req, res, url) {
+  if (req.method !== 'POST' || !['/api/alerts/list', '/api/alerts/create', '/api/alerts/delete'].includes(url.pathname)) {
+    sendJson(res, 405, { ok: false, error: 'Method not allowed' });
+    return;
+  }
+  if (rejectCrossOrigin(req, res)) return;
+  try {
+    const payload = await readJsonBody(req);
+    const auth = await resolveSession(await loadAuthStore(), payload, req);
+    if (!hasVip(auth.user)) throw vipRequiredError();
+    if (!priceAlertsLoaded) await loadPriceAlerts();
+    const db = requireFirestore();
+    const mine = () => [...priceAlerts.values()]
+      .filter((alert) => alert.ownerId === auth.user.id)
+      .sort((left, right) => left.price - right.price);
+
+    if (url.pathname === '/api/alerts/create') {
+      const symbol = String(payload.symbol || 'XAUUSD').trim().toUpperCase().replace('/', '');
+      if (!/^[A-Z0-9:._-]{2,30}$/.test(symbol)) throw sessionError(400, 'Mã không hợp lệ.');
+      const price = Number(payload.price);
+      if (!Number.isFinite(price) || price <= 0) throw sessionError(400, 'Mức giá không hợp lệ.');
+      if (mine().length >= priceAlertLimitPerUser) {
+        throw sessionError(400, `Tối đa ${priceAlertLimitPerUser} cảnh báo đang chờ. Xóa bớt rồi thêm.`);
+      }
+      const stream = getTradingViewStream(symbol);
+      const current = Number.isFinite(stream.lastPrice) ? stream.lastPrice : Number(payload.currentPrice);
+      if (!Number.isFinite(current)) throw sessionError(400, 'Chưa có giá hiện tại, thử lại sau vài giây.');
+      if (Math.abs(current - price) < 1e-9) throw sessionError(400, 'Mức giá đang bằng giá hiện tại.');
+      const alert = {
+        id: createId('alert'),
+        ownerId: auth.user.id,
+        symbol,
+        price,
+        direction: price > current ? 'above' : 'below',
+        note: String(payload.note || '').trim().slice(0, 80),
+        createdAt: nowIso(),
+        createdPrice: current,
+        active: true,
+      };
+      await db.collection(priceAlertsCollectionName).doc(alert.id).set(alert);
+      priceAlerts.set(alert.id, alert);
+      syncPriceAlertWatchers();
+    }
+
+    if (url.pathname === '/api/alerts/delete') {
+      const alert = priceAlerts.get(String(payload.id || ''));
+      if (alert && alert.ownerId === auth.user.id) {
+        priceAlerts.delete(alert.id);
+        await db.collection(priceAlertsCollectionName).doc(alert.id).set({ active: false, deletedAt: nowIso() }, { merge: true });
+        syncPriceAlertWatchers();
+      }
+    }
+
+    sendJson(res, 200, { ok: true, alerts: mine().map(publicPriceAlert), limit: priceAlertLimitPerUser });
+  } catch (error) {
+    sendJson(res, error.status || 400, { ok: false, error: error.message || 'Không xử lý được cảnh báo giá.', reason: error.reason });
+  }
+}
+// ------------------------------------------------------------------------------
+
 function getTradingViewStream(symbol) {
   const tvSymbol = tradingViewSymbol(symbol);
   let stream = tradingViewStreams.get(tvSymbol);
@@ -1920,10 +2333,18 @@ function getTradingViewStream(symbol) {
   if (!tradingViewClient) tradingViewClient = tv();
   const clients = new Set();
   const quoteStream = tradingViewClient.symbol(tvSymbol).stream(['lp', 'bid', 'ask']);
-  stream = { key: tvSymbol, symbol: tvSymbol, clients, quoteStream };
+  stream = { key: tvSymbol, symbol: tvSymbol, clients, quoteStream, watchers: new Set(), lastPrice: null };
   quoteStream.on('price', (quote) => {
     const price = Number(quote?.price ?? quote?.lp);
     if (!Number.isFinite(price)) return;
+    stream.lastPrice = price;
+    for (const watcher of stream.watchers) {
+      try {
+        watcher(price);
+      } catch (error) {
+        console.warn(`Price watcher failed for ${tvSymbol}: ${error.message}`);
+      }
+    }
     const payload = {
       type: 'price',
       source: 'tradingview-oanda',
@@ -1940,7 +2361,7 @@ function getTradingViewStream(symbol) {
 }
 
 function stopTradingViewStreamIfIdle(stream) {
-  if (!stream || stream.clients.size) return;
+  if (!stream || stream.clients.size || stream.watchers?.size) return;
   stream.quoteStream.stop?.();
   tradingViewStreams.delete(stream.key);
 }
@@ -2035,13 +2456,15 @@ async function handlePriceWebSocket(req, socket) {
       socket.destroy();
       return;
     }
+    // Guests may watch the live price too; a session, if sent, must be valid.
     const sessionId = String(url.searchParams.get('sessionId') || '').trim();
-    if (!sessionId) {
+    if (sessionId) {
+      const store = await loadAuthStore();
+      await resolveSession(store, { sessionId }, req);
+    } else if (guestRateLimited(req)) {
       socket.destroy();
       return;
     }
-    const store = await loadAuthStore();
-    await resolveSession(store, { sessionId }, req);
 
     socket.write([
       'HTTP/1.1 101 Switching Protocols',
@@ -2354,7 +2777,10 @@ function serveFile(res, pathname) {
     }
 
     const type = contentTypes[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
-    res.writeHead(200, securityHeaders(type));
+    const headers = securityHeaders(type);
+    // Font files never change under the same name: let browsers keep them.
+    if (extension === '.woff2') headers['Cache-Control'] = 'public, max-age=31536000, immutable';
+    res.writeHead(200, headers);
     res.end(data);
   });
 }
@@ -2391,6 +2817,16 @@ async function handleRequest(req, res) {
     return;
   }
 
+  if (url.pathname === '/api/alerts/signals') {
+    handleSignalAlertPrefs(req, res);
+    return;
+  }
+
+  if (url.pathname.startsWith('/api/alerts/')) {
+    handlePriceAlertsApi(req, res, url);
+    return;
+  }
+
   if (url.pathname.startsWith('/api/push/')) {
     handlePushApi(req, res, url);
     return;
@@ -2411,16 +2847,20 @@ async function handleRequest(req, res) {
   }
 
   let auth = null;
-  if (
-    url.pathname === '/api/yahoo/chart'
+  const isMarketData = url.pathname === '/api/yahoo/chart'
     || url.pathname === '/api/binance/klines'
     || url.pathname === '/api/binance/ticker'
     || url.pathname === '/api/tradingview/history'
-    || url.pathname === '/api/learn/lessons'
     || url.pathname === '/api/twelvedata/time_series'
-    || url.pathname === '/api/twelvedata/price'
-    || url.pathname === '/api/indicators/compute'
-  ) {
+    || url.pathname === '/api/twelvedata/price';
+  if (isMarketData) {
+    if (rejectCrossOrigin(req, res)) return;
+    auth = await optionalAuthenticatedRequest(req);
+    if (!auth && guestRateLimited(req)) {
+      sendJson(res, 429, { ok: false, error: 'Quá nhiều yêu cầu, thử lại sau ít phút hoặc đăng nhập.', reason: 'guest_rate_limited' });
+      return;
+    }
+  } else if (url.pathname === '/api/learn/lessons' || url.pathname === '/api/indicators/compute') {
     auth = await requireAuthenticatedRequest(req, res);
     if (!auth) return;
   }
@@ -2483,6 +2923,10 @@ async function handleRequest(req, res) {
   }
 
   if (url.pathname === '/api/indicators/compute') {
+    if (!hasVip(auth.user)) {
+      sendJson(res, 403, { ok: false, error: 'Tín hiệu, RT và xu hướng dành cho thành viên VIP.', reason: 'vip_required' });
+      return;
+    }
     handleIndicatorCompute(req, res);
     return;
   }
@@ -2523,4 +2967,7 @@ server.listen(port, host, () => {
   console.log(`CRAZII chart running at http://127.0.0.1:${port} (LAN: http://<server-ip>:${port})`);
   monitorTradeSignals();
   setInterval(monitorTradeSignals, signalMonitorIntervalMs);
+  loadPriceAlerts();
+  ensureWebPushKeys();
+  setInterval(scanForNewSignal, 5000);
 });
