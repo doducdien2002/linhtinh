@@ -3,8 +3,8 @@ const COLORS = {
   text: '#d1d4dc',
   grid: '#283142',
   border: '#2f3a4c',
-  candleUp: '#00b300',
-  candleDown: '#ff1515',
+  candleUp: '#089981',
+  candleDown: '#f23645',
   lime: '#7fff00',
   yellow: '#ffff00',
   gold: '#daa520',
@@ -13,17 +13,23 @@ const COLORS = {
   cyan: '#00f0ff',
   kcb: '#c8f3ff',
   mlp: '#fff6a6',
-  boysBuy: '#00b300',
-  boysSell: '#ff1515',
+  boysBuy: '#089981',
+  boysSell: '#f23645',
   blinkGreen: '#00b300',
   markerAdd: '#ffd199',
 };
+
+let symbolPicker = null;
+
+function tvExchange(symbol) {
+  const item = window.CraziiSymbolCatalog?.find(symbol);
+  return item ? item.tv.split(':')[0] : 'FX_IDC';
+}
 
 const el = {
   chart: document.querySelector('#chart'),
   status: document.querySelector('#status'),
   symbol: document.querySelector('#symbolInput'),
-  symbolPreset: document.querySelector('#symbolPresetSelect'),
   source: document.querySelector('#sourceSelect'),
   token: document.querySelector('#tokenInput'),
   opOffset: document.querySelector('#opOffsetInput'),
@@ -38,8 +44,6 @@ const el = {
   showDiamondSignals: document.querySelector('#showDiamondSignalsCheckbox'),
   timeframeButtons: [...document.querySelectorAll('.timeframe-button')],
   iconButtons: [...document.querySelectorAll('.icon-button[data-action]')],
-  drawToolButtons: [...document.querySelectorAll('.draw-tool-button[data-draw-tool]')],
-  clearDrawings: document.querySelector('#clearDrawingsButton'),
   chartFrame: document.querySelector('.chart-frame'),
   ksiTitle: document.querySelector('#ksiTitle'),
   kcxTitle: document.querySelector('#kcxTitle'),
@@ -132,7 +136,6 @@ let blinkSeries;
 let markerApi;
 let markerLayer;
 let levelLayer;
-let drawLayer;
 let chartResizeObserver;
 let chartResizeFrame = null;
 
@@ -194,7 +197,8 @@ let telegramQueuedPrice = null;
 let telegramRetryTimer = null;
 let signalDetectionReady = false;
 let telegramSignalRestorePromise = null;
-let signalNoticeCollapsed = false;
+// The signal panel starts hidden; the TIN HIỆU button opens it.
+let signalNoticeCollapsed = true;
 let signalNoticeDragState = null;
 let twelveDataStreamPollMs = 60_000;
 let twelveDataReconnectAttempts = 0;
@@ -210,10 +214,13 @@ let hideProbabilitySignals = savedHiddenDefaultOn('hideProbabilitySignals');
 let hideDiamondSignals = savedHiddenDefaultOn('hideDiamondSignals');
 let hiddenPriceLevels = new Set();
 let suppressNextSignalSend = false;
-let drawingMode = '';
-let pendingDrawPoint = null;
-let previewDrawPoint = null;
-let drawings = [];
+let drawingTools = null;
+let rtLayer = null;
+let trendLayer = null;
+let extremesLayer = null;
+let trendFrames = {};
+let trendFramesKey = '';
+let trendFramesTimer = null;
 let authHeartbeatTimer = null;
 let authState = {
   sessionId: window.localStorage.getItem('craziiSessionId') || '',
@@ -573,49 +580,105 @@ function showKickNotice(message = 'Tài khoản này vừa đăng nhập trên t
   syncAuthUi();
 }
 
+// Only an explicit answer from the server ends the session: 401 (invalid /
+// expired), 403 (disabled / blocked) or 409 (logged in elsewhere). A network
+// error, a timeout, a 502/503 while the server restarts or Firestore hiccups
+// says nothing about the session, so the user stays logged in and we retry.
+function isSessionRejected(error) {
+  return [401, 403, 409].includes(Number(error?.status));
+}
+
+let authConnectionLost = false;
+
+function showAuthConnectionProblem() {
+  authConnectionLost = true;
+  el.status.textContent = 'Mất kết nối máy chủ, đang thử lại… (vẫn giữ đăng nhập)';
+}
+
+// Returns true when the user was logged out.
 function handleAuthError(error) {
+  if (!isSessionRejected(error)) {
+    console.warn('Auth check failed, keeping the session:', error?.message || error);
+    showAuthConnectionProblem();
+    return false;
+  }
   if (error.status === 409 || error.reason === 'another_device_login') {
     showKickNotice(error.message);
-    return;
+    return true;
   }
   showLogin(error.message || 'Phiên đăng nhập không hợp lệ.');
+  return true;
+}
+
+async function checkAuthSession() {
+  const data = await authPost('/api/auth/check', {
+    sessionId: authState.sessionId,
+    deviceId: getDeviceId(),
+  });
+  authState.user = data.user;
+  if (authConnectionLost) {
+    authConnectionLost = false;
+    el.status.textContent = 'Đã kết nối lại máy chủ.';
+  }
+  syncAuthUi();
+  return data;
+}
+
+let authCheckInFlight = false;
+
+async function runAuthHeartbeat() {
+  if (!authState.sessionId || authCheckInFlight) return;
+  authCheckInFlight = true;
+  try {
+    await checkAuthSession();
+  } catch (error) {
+    handleAuthError(error);
+  } finally {
+    authCheckInFlight = false;
+  }
 }
 
 function startAuthHeartbeat() {
   stopAuthHeartbeat();
-  authHeartbeatTimer = window.setInterval(async () => {
-    if (!authState.sessionId) return;
-    try {
-      const data = await authPost('/api/auth/check', {
-        sessionId: authState.sessionId,
-        deviceId: getDeviceId(),
-      });
-      authState.user = data.user;
-      syncAuthUi();
-    } catch (error) {
-      handleAuthError(error);
-    }
+  authHeartbeatTimer = window.setInterval(() => {
+    // A hidden tab does not need to know about a kick every 5 s; it checks
+    // again as soon as it is shown (see visibilitychange below).
+    if (document.visibilityState === 'hidden') return;
+    runAuthHeartbeat();
   }, 5000);
 }
 
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && authState.sessionId && authHeartbeatTimer) runAuthHeartbeat();
+});
+window.addEventListener('online', () => {
+  if (authState.sessionId && authHeartbeatTimer) runAuthHeartbeat();
+});
+
+const sleep = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
+
+// On page load: keep retrying while the server cannot be reached, and only
+// show the login screen when the server says the session is no longer valid.
 async function restoreAuthSession() {
   if (!authState.sessionId) {
     syncAuthUi();
     return false;
   }
 
-  try {
-    const data = await authPost('/api/auth/check', {
-      sessionId: authState.sessionId,
-      deviceId: getDeviceId(),
-    });
-    authState.user = data.user;
-    syncAuthUi();
-    startAuthHeartbeat();
-    return true;
-  } catch (error) {
-    handleAuthError(error);
-    return false;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await checkAuthSession();
+      startAuthHeartbeat();
+      return true;
+    } catch (error) {
+      if (isSessionRejected(error)) {
+        handleAuthError(error);
+        return false;
+      }
+      console.warn('Auth restore failed, retrying:', error?.message || error);
+      el.status.textContent = 'Đang kết nối máy chủ…';
+      await sleep(Math.min(2000 * (attempt + 1), 10000));
+    }
   }
 }
 
@@ -626,6 +689,10 @@ async function login(username, password) {
     deviceId: getDeviceId(),
     deviceName: getDeviceName(),
   });
+  enterApp(data);
+}
+
+function enterApp(data) {
   authState.sessionId = data.sessionId;
   authState.user = data.user;
   window.localStorage.setItem('craziiSessionId', authState.sessionId);
@@ -637,6 +704,123 @@ async function login(username, password) {
   startAuthHeartbeat();
   loadChart().then(restoreTelegramSignalStatesFromFirebase);
 }
+
+// --- SIGN UP + GOOGLE SIGN-IN ---------------------------------------------
+let authMode = 'login';
+
+function setAuthMode(mode) {
+  authMode = mode === 'register' ? 'register' : 'login';
+  const registering = authMode === 'register';
+  el.loginForm?.classList.toggle('mode-register', registering);
+  document.querySelectorAll('[data-auth-mode]').forEach((button) => {
+    button.classList.toggle('active', button.dataset.authMode === authMode);
+  });
+  const title = document.querySelector('#loginTitle');
+  const subtitle = document.querySelector('#loginSubtitle');
+  if (title) title.textContent = registering ? 'Đăng ký' : 'Đăng nhập';
+  if (subtitle) {
+    subtitle.textContent = registering
+      ? 'Tạo tài khoản mới, admin duyệt xong là dùng được.'
+      : 'Mỗi tài khoản chỉ dùng trên một thiết bị cùng lúc.';
+  }
+  el.loginButton.textContent = registering ? 'Đăng ký' : 'Đăng nhập';
+  el.loginPassword.setAttribute('autocomplete', registering ? 'new-password' : 'current-password');
+  el.loginPassword.placeholder = registering ? 'Tối thiểu 12 ký tự' : 'Nhập mật khẩu';
+  el.loginError.textContent = '';
+  setLoginInfo('');
+}
+
+function setLoginInfo(message) {
+  const info = document.querySelector('#loginInfo');
+  if (info) info.textContent = message;
+}
+
+async function register() {
+  const username = el.loginUsername.value.trim();
+  const password = el.loginPassword.value;
+  const password2 = document.querySelector('#registerPassword2')?.value || '';
+  if (password !== password2) throw new Error('Hai mật khẩu không khớp.');
+  if (password.length < 12) throw new Error('Mật khẩu cần tối thiểu 12 ký tự.');
+  const data = await authPost('/api/auth/register', {
+    username,
+    password,
+    displayName: document.querySelector('#registerDisplayName')?.value.trim() || '',
+    contact: document.querySelector('#registerContact')?.value.trim() || '',
+  });
+  el.loginPassword.value = '';
+  const password2Input = document.querySelector('#registerPassword2');
+  if (password2Input) password2Input.value = '';
+  setAuthMode('login');
+  el.loginUsername.value = username;
+  setLoginInfo(data.message || 'Đã đăng ký, chờ admin duyệt.');
+}
+
+async function loginWithGoogle(credential) {
+  el.loginError.textContent = '';
+  setLoginInfo('Đang đăng nhập Google…');
+  try {
+    const data = await authPost('/api/auth/google', {
+      credential,
+      deviceId: getDeviceId(),
+      deviceName: getDeviceName(),
+    });
+    setLoginInfo('');
+    enterApp(data);
+  } catch (error) {
+    setLoginInfo('');
+    if (error.reason === 'pending_approval') setLoginInfo(error.message);
+    else el.loginError.textContent = error.message;
+  }
+}
+
+let googleScriptPromise = null;
+
+function loadGoogleScript() {
+  googleScriptPromise ||= new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.onload = resolve;
+    script.onerror = () => reject(new Error('Không tải được Google Sign-In.'));
+    document.head.appendChild(script);
+  });
+  return googleScriptPromise;
+}
+
+async function initAuthOptions() {
+  let config = {};
+  try {
+    config = await (await fetch('/api/auth/config')).json();
+  } catch (error) {
+    return;
+  }
+  document.querySelector('#authModeTabs')?.classList.toggle('hidden', config.registrationOpen === false);
+  if (!config.googleClientId) return;
+  try {
+    await loadGoogleScript();
+    window.google.accounts.id.initialize({
+      client_id: config.googleClientId,
+      callback: (response) => loginWithGoogle(response.credential),
+      ux_mode: 'popup',
+    });
+    const host = document.querySelector('#googleButton');
+    window.google.accounts.id.renderButton(host, {
+      theme: 'filled_black',
+      size: 'large',
+      shape: 'pill',
+      text: 'continue_with',
+      locale: 'vi',
+      width: Math.min(host?.clientWidth || 320, 400),
+    });
+    document.querySelector('#googleLoginBlock')?.classList.remove('hidden');
+  } catch (error) {
+    console.warn(error);
+  }
+}
+
+document.querySelectorAll('[data-auth-mode]').forEach((button) => {
+  button.addEventListener('click', () => setAuthMode(button.dataset.authMode));
+});
 
 function formatAuthTime(value) {
   if (!value) return '--';
@@ -656,18 +840,42 @@ async function loadAdminPanel() {
   }
 }
 
+function renderAdminPending(users) {
+  const box = document.querySelector('#adminPendingBox');
+  const list = document.querySelector('#adminPendingList');
+  if (!box || !list) return;
+  const pending = users.filter((user) => user.status === 'pending');
+  box.classList.toggle('hidden', pending.length === 0);
+  document.querySelector('#adminPendingCount').textContent = String(pending.length);
+  list.innerHTML = pending.map((user) => `
+    <div class="admin-pending-row">
+      <div>
+        <strong>${escapeHtml(user.email || user.username)}</strong>
+        <span>${user.provider === 'google' ? 'Google' : 'Mật khẩu'} · ${escapeHtml(user.displayName || user.username)}${user.contact ? ` · ${escapeHtml(user.contact)}` : ''}</span>
+        <small>Đăng ký ${formatAuthTime(user.createdAt)}${user.signupIp ? ` · IP ${escapeHtml(user.signupIp)}` : ''}</small>
+      </div>
+      <div class="admin-user-actions">
+        <button type="button" class="approve" data-admin-action="approve" data-user-id="${user.id}">Duyệt</button>
+        <button type="button" class="danger" data-admin-action="reject" data-user-id="${user.id}">Từ chối</button>
+      </div>
+    </div>`).join('');
+}
+
 function renderAdminUsers(users) {
   if (!el.adminUserList) return;
+  renderAdminPending(users);
+  users = users.filter((user) => user.status !== 'pending');
   el.adminUserList.innerHTML = users.map((user) => {
     const online = Boolean(user.activeSessionId);
-    const enabledLabel = user.enabled ? 'Đang mở' : 'Đang khóa';
+    const enabledLabel = user.status === 'rejected' ? 'Đã từ chối' : user.enabled ? 'Đang mở' : 'Đang khóa';
+    const who = user.email ? ` · ${escapeHtml(user.email)}` : '';
     const roleLabel = user.role === 'admin' ? 'Admin' : 'User';
     const actionLabel = user.enabled ? 'Khóa' : 'Mở';
     return `
       <div class="admin-user-row">
         <div class="admin-user-status ${online ? 'online' : ''}">
           <strong>${escapeHtml(user.username)}</strong>
-          <span>${roleLabel} - ${enabledLabel}</span>
+          <span>${roleLabel} - ${enabledLabel}${who}</span>
         </div>
         <div>
           <span>${online ? escapeHtml(user.activeDeviceName || 'Đang online') : 'Chưa đăng nhập'}</span>
@@ -680,7 +888,10 @@ function renderAdminUsers(users) {
         <div class="admin-user-actions">
           <button type="button" data-admin-action="password" data-user-id="${user.id}">Mật khẩu</button>
           <button type="button" data-admin-action="kick" data-user-id="${user.id}" class="danger" ${online ? '' : 'disabled'}>Kick</button>
-          <button type="button" data-admin-action="toggle" data-user-id="${user.id}" data-enabled="${user.enabled ? '0' : '1'}">${actionLabel}</button>
+          ${user.status === 'rejected'
+            ? `<button type="button" class="approve" data-admin-action="approve" data-user-id="${user.id}">Duyệt</button>`
+            : `<button type="button" data-admin-action="toggle" data-user-id="${user.id}" data-enabled="${user.enabled ? '0' : '1'}">${actionLabel}</button>`}
+          ${user.role === 'admin' ? '' : `<button type="button" class="danger" data-admin-action="delete" data-user-id="${user.id}">Xóa</button>`}
         </div>
       </div>
     `;
@@ -798,6 +1009,8 @@ el.adminDeviceList?.addEventListener('click', async (event) => {
 });
 // --------------------------------------------------------------------------
 
+initAuthOptions();
+
 async function bootApp() {
   document.body.classList.add('auth-locked');
   getDeviceId();
@@ -807,7 +1020,9 @@ async function bootApp() {
     return;
   }
 
-  showLogin();
+  // restoreAuthSession() already showed the login / kick screen with the
+  // server's reason when a stored session was rejected; keep that message.
+  if (el.sessionKickNotice?.classList.contains('hidden') !== false) showLogin(el.loginError?.textContent || '');
 }
 
 function isTwelveDataLimitError(error) {
@@ -1236,6 +1451,9 @@ async function fetchServerIndicators(candles, dailyCandles) {
       hideProbabilitySignals,
       hideAddSignals,
       hideDiamondSignals,
+      rt: window.CraziiRt ? window.CraziiRt.serverOptions() : undefined,
+      trend: window.CraziiTrend ? window.CraziiTrend.serverOptions() : undefined,
+      trendFrames,
     }),
   });
   const data = await response.json().catch(() => ({}));
@@ -1278,6 +1496,8 @@ async function renderComputed(candles, dailyCandles, shouldFit = false) {
   }
 
   setMarkers(indicators.markers);
+  rtLayer?.setZones(indicators.rtZones || []);
+  trendLayer?.setData(indicators.trend);
   updatePaneTitles(indicators);
   updateAnalysis(levels, indicators);
   renderSignalNotice(candles, indicators.markers, levels);
@@ -1285,7 +1505,6 @@ async function renderComputed(candles, dailyCandles, shouldFit = false) {
   window.requestAnimationFrame(() => {
     renderLevelBadges(latestLevelItems);
     renderDiamondMarkers();
-    renderDrawings();
   });
 }
 
@@ -1365,152 +1584,22 @@ function renderDiamondMarkers(markers = latestMarkers) {
   }
 }
 
-function syncDrawingToolButtons() {
-  for (const button of el.drawToolButtons) {
-    const tool = button.dataset.drawTool;
-    button.classList.toggle('active', tool === drawingMode || (tool === 'cursor' && !drawingMode));
-  }
-  el.chartFrame?.classList.toggle('drawing-active', Boolean(drawingMode));
-}
-
-function setDrawingMode(mode) {
-  if (mode === 'cursor') {
-    drawingMode = '';
-    pendingDrawPoint = null;
-    previewDrawPoint = null;
-    syncDrawingToolButtons();
-    renderDrawings();
-    return;
-  }
-
-  drawingMode = drawingMode === mode ? '' : mode;
-  pendingDrawPoint = null;
-  previewDrawPoint = null;
-  syncDrawingToolButtons();
-  renderDrawings();
-}
-
-function clearDrawings() {
-  drawings = [];
-  pendingDrawPoint = null;
-  previewDrawPoint = null;
-  renderDrawings();
-}
-
-function chartPointFromEvent(event) {
-  if (!chart || !candleSeries) return null;
-  const rect = el.chart.getBoundingClientRect();
-  const x = event.clientX - rect.left;
-  const y = event.clientY - rect.top;
-  const time = chart.timeScale().coordinateToTime(x);
-  const price = candleSeries.coordinateToPrice(y);
-  if (time === null || !Number.isFinite(price)) return null;
-  return { time, price };
-}
-
-function handleDrawPointerDown(event) {
-  if (!drawingMode) return;
-  const point = chartPointFromEvent(event);
-  if (!point) return;
-  event.preventDefault();
-  event.stopPropagation();
-
-  if (drawingMode === 'hline') {
-    drawings.push({ type: 'hline', price: point.price });
-    pendingDrawPoint = null;
-    previewDrawPoint = null;
-    renderDrawings();
-    return;
-  }
-
-  if (!pendingDrawPoint) {
-    pendingDrawPoint = point;
-    previewDrawPoint = point;
-    renderDrawings();
-    return;
-  }
-
-  drawings.push({ type: 'trendline', start: pendingDrawPoint, end: point });
-  pendingDrawPoint = null;
-  previewDrawPoint = null;
-  renderDrawings();
-}
-
-function handleDrawPointerMove(event) {
-  if (!drawingMode || !pendingDrawPoint) return;
-  previewDrawPoint = chartPointFromEvent(event);
-  renderDrawings();
-}
-
-function createSvgNode(name, attributes) {
-  const node = document.createElementNS('http://www.w3.org/2000/svg', name);
-  for (const [key, value] of Object.entries(attributes)) {
-    node.setAttribute(key, String(value));
-  }
-  return node;
-}
-
-function appendDrawingLine(start, end, dashed = false) {
-  if (!drawLayer || !chart || !candleSeries) return;
-  const x1 = chart.timeScale().timeToCoordinate(start.time);
-  const x2 = chart.timeScale().timeToCoordinate(end.time);
-  const y1 = candleSeries.priceToCoordinate(start.price);
-  const y2 = candleSeries.priceToCoordinate(end.price);
-  if (x1 === null || x2 === null || y1 === null || y2 === null) return;
-
-  drawLayer.appendChild(createSvgNode('line', {
-    x1,
-    y1,
-    x2,
-    y2,
-    stroke: COLORS.yellow,
-    'stroke-width': 2,
-    'stroke-linecap': 'round',
-    'stroke-dasharray': dashed ? '6 5' : '',
-  }));
-}
-
-function appendHorizontalDrawing(price) {
-  if (!drawLayer || !candleSeries) return;
-  const y = candleSeries.priceToCoordinate(price);
-  if (y === null) return;
-  drawLayer.appendChild(createSvgNode('line', {
-    x1: 0,
-    y1: y,
-    x2: el.chart.clientWidth,
-    y2: y,
-    stroke: COLORS.yellow,
-    'stroke-width': 2,
-    'stroke-dasharray': '7 5',
-  }));
-}
-
-function renderDrawings() {
-  if (!drawLayer) return;
-  drawLayer.setAttribute('viewBox', `0 0 ${el.chart.clientWidth} ${el.chart.clientHeight}`);
-  drawLayer.replaceChildren();
-
-  for (const drawing of drawings) {
-    if (drawing.type === 'hline') appendHorizontalDrawing(drawing.price);
-    if (drawing.type === 'trendline') appendDrawingLine(drawing.start, drawing.end);
-  }
-
-  if (pendingDrawPoint && previewDrawPoint) {
-    appendDrawingLine(pendingDrawPoint, previewDrawPoint, true);
-  }
-}
-
 function initChart() {
+  drawingTools?.destroy();
+  rtLayer?.destroy();
+  rtLayer = null;
+  trendLayer?.destroy();
+  trendLayer = null;
+  extremesLayer?.destroy();
+  extremesLayer = null;
+  drawingTools = null;
   if (chart) chart.remove();
   markerLayer?.remove();
   levelLayer?.remove();
-  drawLayer?.remove();
   levelLayer = document.createElement('div');
   levelLayer.className = 'level-layer';
   markerLayer = document.createElement('div');
   markerLayer.className = 'marker-layer';
-  drawLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  drawLayer.classList.add('draw-layer');
   el.chart.appendChild(levelLayer);
   el.chart.appendChild(markerLayer);
 
@@ -1566,9 +1655,6 @@ function initChart() {
   });
   el.chart.appendChild(levelLayer);
   el.chart.appendChild(markerLayer);
-  el.chart.appendChild(drawLayer);
-  drawLayer.addEventListener('pointerdown', handleDrawPointerDown);
-  drawLayer.addEventListener('pointermove', handleDrawPointerMove);
 
   candleSeries = chart.addSeries(LightweightCharts.CandlestickSeries, {
     priceLineVisible: false,
@@ -1580,6 +1666,26 @@ function initChart() {
     wickUpColor: COLORS.candleUp,
     wickDownColor: COLORS.candleDown,
   }, 0);
+
+  if (window.CraziiDrawingTools) {
+    const drawingSymbol = String(el.symbol?.value || 'XAUUSD').trim().toUpperCase();
+    drawingTools = window.CraziiDrawingTools.create({
+      chart,
+      series: candleSeries,
+      container: el.chart,
+      host: el.chartFrame,
+      storageKey: `craziiDrawings.v1:${drawingSymbol}`,
+      formatPrice,
+      color: '#2962ff',
+    });
+  }
+  if (window.CraziiRt) {
+    rtLayer = window.CraziiRt.createLayer({ chart, series: candleSeries });
+  }
+  if (window.CraziiTrend) {
+    trendLayer = window.CraziiTrend.createLayer({ chart, series: candleSeries, formatPrice, host: el.chartFrame });
+  }
+  extremesLayer = window.CraziiPriceExtremes?.attach({ chart, series: candleSeries, formatPrice }) || null;
 
   ksiSeries = chart.addSeries(LightweightCharts.HistogramSeries, {
     autoscaleInfoProvider: fixedAutoscale(0, 4.4),
@@ -1618,7 +1724,6 @@ function initChart() {
 
   chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
     renderDiamondMarkers();
-    renderDrawings();
   });
 
   ensureChartResizeObserver();
@@ -2291,10 +2396,9 @@ function renderSignalNotice(candles, markers, levels) {
   syncSignalToggle(true);
 
   if (isNewSignal && !suppressAutoSend) {
-    signalNoticeCollapsed = false;
-    syncSignalToggle(true);
-    el.signalNotice.classList.add('signal-pulse');
-    window.setTimeout(() => el.signalNotice?.classList.remove('signal-pulse'), 1800);
+    // Do not pop the panel over the chart: flash the TIN HIỆU button instead.
+    el.signalToggle?.classList.add('signal-new');
+    window.setTimeout(() => el.signalToggle?.classList.remove('signal-new'), 6000);
   }
 
   if (shouldAutoSendSignal) {
@@ -2792,13 +2896,13 @@ function startTradingViewStream(symbol, interval, limit, token) {
     socketHeartbeatTimer = window.setInterval(() => {
       if (liveSocket?.readyState === WebSocket.OPEN) liveSocket.send('ping');
     }, 15000);
-    el.status.textContent = `${symbol} ${interval} TRADINGVIEW OANDA dang ket noi`;
+    el.status.textContent = `${symbol} ${interval} TRADINGVIEW ${tvExchange(symbol)} dang ket noi`;
   };
 
   liveSocket.onmessage = (event) => {
     const message = JSON.parse(event.data);
     if (message.type === 'ready') {
-      el.status.textContent = `${symbol} ${interval} TRADINGVIEW OANDA LIVE`;
+      el.status.textContent = `${symbol} ${interval} TRADINGVIEW ${tvExchange(symbol)} LIVE`;
       return;
     }
     if (message.type === 'error') {
@@ -2811,7 +2915,7 @@ function startTradingViewStream(symbol, interval, limit, token) {
     const candle = updateCurrentPrice(price, interval, limit, Math.floor(timestampMs / 1000));
     if (candle) renderLiveCandle(candle, price);
     maybeRefreshComputed(1800);
-    el.status.textContent = `${symbol} ${interval} TRADINGVIEW OANDA LIVE ${formatPrice(price)} ${new Date(timestampMs).toLocaleTimeString()}`;
+    el.status.textContent = `${symbol} ${interval} TRADINGVIEW ${tvExchange(symbol)} LIVE ${formatPrice(price)} ${new Date(timestampMs).toLocaleTimeString()}`;
   };
 
   liveSocket.onerror = () => {
@@ -2863,15 +2967,14 @@ async function loadChart() {
   const limit = Number(el.limit.value);
   syncTimeframeButtons();
   el.symbol.value = symbol;
-  if (el.symbolPreset && [...el.symbolPreset.options].some((option) => option.value === symbol)) {
-    el.symbolPreset.value = symbol;
-  }
+  symbolPicker?.setSymbol(symbol);
+  window.localStorage.setItem('chartSymbol', symbol);
   const sourceNote = source === 'yahoo'
     ? 'Yahoo fallback data, delayed'
     : source === 'twelvedata'
       ? 'TwelveData live data'
       : source === 'tradingview'
-        ? 'TradingView OANDA thử nghiệm'
+        ? `TradingView ${tvExchange(symbol)}`
       : `${source} data`;
   el.status.textContent = `Loading ${symbol} ${interval} ${sourceNote}...`;
   el.reload.disabled = true;
@@ -2922,6 +3025,7 @@ async function loadChart() {
 
     initChart();
     renderComputed(currentCandles, currentDailyCandles, true);
+    loadTrendFrames(activeSource, symbol, interval, activeToken);
     startLiveStream(activeSource, symbol, interval, limit, activeToken);
 
     refreshTimer = window.setInterval(async () => {
@@ -2941,6 +3045,29 @@ async function loadChart() {
   } finally {
     el.reload.disabled = false;
   }
+}
+
+// Real H4 / H1 / M15 candles for the trend indicator (refreshed every 5 min).
+// Without them the server builds those frames from the chart's own candles.
+async function loadTrendFrames(source, symbol, interval, token) {
+  const key = `${source}|${symbol}|${interval}`;
+  if (key !== trendFramesKey) trendFrames = {};
+  trendFramesKey = key;
+  window.clearTimeout(trendFramesTimer);
+  if (window.CraziiTrend?.settings.enabled !== false) {
+    const frames = ['4h', '1h', '15m'].filter((name) => name !== interval);
+    const results = await Promise.allSettled(frames.map((name) => fetchMarketCandles(source, symbol, name, 300, token)));
+    if (key !== trendFramesKey) return;
+    const next = {};
+    results.forEach((result, i) => {
+      if (result.status === 'fulfilled' && Array.isArray(result.value) && result.value.length) {
+        next[frames[i]] = result.value.slice(-300).map(({ time, open, high, low, close }) => ({ time, open, high, low, close }));
+      }
+    });
+    trendFrames = next;
+    if (currentCandles?.length) renderComputed(currentCandles, currentDailyCandles);
+  }
+  trendFramesTimer = window.setTimeout(() => loadTrendFrames(source, symbol, interval, token), 5 * 60 * 1000);
 }
 
 function syncTimeframeButtons() {
@@ -2975,7 +3102,6 @@ function handleViewportChange() {
   applyChartSize();
   renderLevelBadges(latestLevelItems);
   renderDiamondMarkers();
-  renderDrawings();
 }
 
 window.addEventListener('resize', handleViewportChange);
@@ -3141,6 +3267,7 @@ el.signalToggle?.addEventListener('click', () => {
     return;
   }
   signalNoticeCollapsed = !signalNoticeCollapsed;
+  el.signalToggle.classList.remove('signal-new');
   syncSignalToggle(true);
 });
 el.sendTelegram?.addEventListener('click', async () => {
@@ -3178,10 +3305,18 @@ el.copySignal?.addEventListener('click', async () => {
 el.symbol.addEventListener('keydown', (event) => {
   if (event.key === 'Enter') loadChart();
 });
-el.symbolPreset?.addEventListener('change', () => {
-  el.symbol.value = el.symbolPreset.value;
-  loadChart();
+symbolPicker = window.CraziiSymbolPicker?.mount({
+  buttonEl: document.querySelector('#symbolPickerButton'),
+  labelEl: document.querySelector('#symbolPickerLabel'),
+  markEl: document.querySelector('#symbolCoinMark'),
+  onSelect(code) {
+    el.symbol.value = code;
+    loadChart();
+  },
 });
+const savedChartSymbol = window.localStorage.getItem('chartSymbol');
+if (savedChartSymbol && /^[A-Z0-9:._!-]{2,30}$/.test(savedChartSymbol)) el.symbol.value = savedChartSymbol;
+symbolPicker?.setSymbol(el.symbol.value);
 el.source.addEventListener('change', () => {
   window.localStorage.setItem('marketSource', el.source.value);
   el.token.value = window.localStorage.getItem(sourceTokenKey(el.source.value)) || '';
@@ -3229,17 +3364,37 @@ for (const button of el.timeframeButtons) {
 for (const button of el.iconButtons) {
   button.addEventListener('click', () => handleChartAction(button.dataset.action));
 }
-for (const button of el.drawToolButtons) {
-  button.addEventListener('click', (event) => {
-    event.stopPropagation();
-    setDrawingMode(button.dataset.drawTool);
-  });
-}
-el.clearDrawings?.addEventListener('click', (event) => {
-  event.stopPropagation();
-  clearDrawings();
-});
 el.limit.addEventListener('change', loadChart);
+
+const buySellToggleButton = document.querySelector('#buySellToggleButton');
+function applyBuySellVisibility(visible) {
+  el.chartFrame?.classList.toggle('hide-buysell', !visible);
+  buySellToggleButton?.classList.toggle('active', visible);
+  buySellToggleButton?.setAttribute('aria-pressed', String(visible));
+}
+applyBuySellVisibility(window.localStorage.getItem('showBuySellArrows') !== '0');
+buySellToggleButton?.addEventListener('click', () => {
+  const visible = !buySellToggleButton.classList.contains('active');
+  window.localStorage.setItem('showBuySellArrows', visible ? '1' : '0');
+  applyBuySellVisibility(visible);
+});
+
+window.CraziiRt?.mountControls({
+  buttonEl: document.querySelector('#rtToggleButton'),
+  settingsEl: document.querySelector('#rtSettingsButton'),
+  panelHost: document.body,
+});
+window.CraziiRt?.onChange((settings, needsRecompute) => {
+  if (needsRecompute && currentCandles?.length) renderComputed(currentCandles, currentDailyCandles);
+});
+window.CraziiTrend?.mountControls({
+  buttonEl: document.querySelector('#trendToggleButton'),
+  settingsEl: document.querySelector('#trendSettingsButton'),
+  panelHost: document.body,
+});
+window.CraziiTrend?.onChange((settings, needsRecompute) => {
+  if (needsRecompute && currentCandles?.length) renderComputed(currentCandles, currentDailyCandles);
+});
 
 el.loginForm?.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -3247,9 +3402,15 @@ el.loginForm?.addEventListener('submit', async (event) => {
   const password = el.loginPassword.value;
   el.loginButton.disabled = true;
   el.loginError.textContent = '';
+  setLoginInfo('');
   try {
-    await login(username, password);
+    if (authMode === 'register') await register();
+    else await login(username, password);
   } catch (error) {
+    if (error.reason === 'pending_approval') {
+      setLoginInfo(error.message);
+      return;
+    }
     el.loginError.textContent = error.message;
   } finally {
     el.loginButton.disabled = false;
@@ -3290,6 +3451,15 @@ el.adminPanel?.addEventListener('click', (event) => {
   }
 });
 
+document.querySelector('#allowEmailForm')?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const input = document.querySelector('#allowEmailInput');
+  const email = input.value.trim();
+  if (!email) return;
+  await adminPost('/api/auth/admin/allow-email', { email });
+  if (!el.adminError.textContent) input.value = '';
+});
+
 el.createUserForm?.addEventListener('submit', async (event) => {
   event.preventDefault();
   const username = el.newUsername.value.trim();
@@ -3308,7 +3478,7 @@ el.createUserForm?.addEventListener('submit', async (event) => {
   }
 });
 
-el.adminUserList?.addEventListener('click', async (event) => {
+el.adminUsersSection?.addEventListener('click', async (event) => {
   const button = event.target.closest('button[data-admin-action]');
   if (!button || button.disabled) return;
   const userId = button.dataset.userId;
@@ -3316,6 +3486,17 @@ el.adminUserList?.addEventListener('click', async (event) => {
 
   if (action === 'kick') {
     await adminPost('/api/auth/admin/kick', { userId });
+    return;
+  }
+
+  if (action === 'approve' || action === 'reject') {
+    await adminPost(`/api/auth/admin/${action}-user`, { userId });
+    return;
+  }
+
+  if (action === 'delete') {
+    if (!window.confirm('Xóa hẳn tài khoản này? Không khôi phục được.')) return;
+    await adminPost('/api/auth/admin/delete-user', { userId });
     return;
   }
 
@@ -3338,5 +3519,4 @@ hiddenPriceLevels = loadHiddenPriceLevels();
 syncSignalFilterMenu();
 syncLevelVisibilityControls();
 syncTimeframeButtons();
-syncDrawingToolButtons();
 bootApp();

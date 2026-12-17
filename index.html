@@ -10,7 +10,7 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/app-icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="stylesheet" href="./styles.css?v=20261016-matched-green" />
+    <link rel="stylesheet" href="./styles.css?v=20261217-signup" />
     <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.1.0/dist/lightweight-charts.standalone.production.js"></script>
     <style>
       .admin-tabs { display: flex; gap: 8px; margin-bottom: 12px; }
@@ -36,14 +36,8 @@
     <main class="app-shell">
       <section class="toolbar">
         <div class="symbol-title">
-          <span class="coin-mark"></span>
-          <select id="symbolPresetSelect" class="symbol-selector" aria-label="Chọn cặp giao dịch">
-            <option value="XAUUSD">XAUUSD</option>
-            <option value="XAGUSD">XAGUSD</option>
-            <option value="USOIL">USOIL</option>
-            <option value="UKOIL">UKOIL</option>
-            <option value="BTCUSDT">BTCUSDT</option>
-          </select>
+          <span id="symbolCoinMark" class="coin-mark" data-mark="Au"></span>
+          <button id="symbolPickerButton" class="symbol-selector" type="button" aria-haspopup="dialog" title="Bấm để đổi mã (Ctrl+K)"><span id="symbolPickerLabel">XAUUSD</span></button>
         </div>
 
         <div class="chart-actions" aria-label="Chart controls">
@@ -69,6 +63,17 @@
                 <span>Kim cương</span>
               </label>
             </div>
+          </div>
+          <div class="rt-control">
+            <button id="trendToggleButton" class="rt-toggle" type="button" title="Xu hướng – phá đỉnh / đáy" aria-pressed="true">Xu hướng</button>
+            <button id="trendSettingsButton" class="rt-gear" type="button" title="Cài đặt Xu hướng" aria-label="Cài đặt Xu hướng">&#9881;</button>
+          </div>
+          <div class="rt-control">
+            <button id="rtToggleButton" class="rt-toggle" type="button" title="Nến RT – vùng retest" aria-pressed="true">RT</button>
+            <button id="rtSettingsButton" class="rt-gear" type="button" title="Cài đặt RT" aria-label="Cài đặt RT">&#9881;</button>
+          </div>
+          <div class="rt-control">
+            <button id="buySellToggleButton" class="rt-toggle buysell-toggle active" type="button" title="Bật / tắt mũi tên BUY · SELL trên chart" aria-pressed="true"><span class="buysell-dot buy"></span><span class="buysell-dot sell"></span>BUY/SELL</button>
           </div>
           <button class="icon-button" type="button" data-action="fit" aria-label="Fit chart">&#x2922;</button>
           <button class="icon-button" type="button" data-action="zoom-out" aria-label="Zoom out">&#8722;</button>
@@ -196,9 +201,17 @@
         </div>
         <div class="login-intro">
           <span class="login-eyebrow">XAUUSD.ca</span>
-          <h1>Đăng nhập</h1>
-          <p>Mỗi tài khoản chỉ dùng trên một thiết bị cùng lúc.</p>
+          <h1 id="loginTitle">Đăng nhập</h1>
+          <p id="loginSubtitle">Mỗi tài khoản chỉ dùng trên một thiết bị cùng lúc.</p>
         </div>
+        <div id="authModeTabs" class="auth-mode-tabs" role="tablist">
+          <button type="button" class="auth-mode active" data-auth-mode="login" role="tab">Đăng nhập</button>
+          <button type="button" class="auth-mode" data-auth-mode="register" role="tab">Đăng ký</button>
+        </div>
+        <label class="register-only">
+          <span>Tên hiển thị</span>
+          <input id="registerDisplayName" autocomplete="name" placeholder="VD: Nguyễn Văn A" maxlength="60" />
+        </label>
         <label>
           <span>Tài khoản</span>
           <input id="loginUsername" autocomplete="username" placeholder="Nhập tài khoản" required spellcheck="false" />
@@ -207,8 +220,22 @@
           <span>Mật khẩu</span>
           <input id="loginPassword" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu" required />
         </label>
+        <label class="register-only">
+          <span>Nhập lại mật khẩu</span>
+          <input id="registerPassword2" type="password" autocomplete="new-password" placeholder="Nhập lại mật khẩu" />
+        </label>
+        <label class="register-only">
+          <span>Liên hệ (Zalo / SĐT / email, để admin xác nhận)</span>
+          <input id="registerContact" placeholder="Không bắt buộc" maxlength="120" />
+        </label>
         <div id="loginError" class="login-error"></div>
+        <div id="loginInfo" class="login-info"></div>
         <button id="loginButton" type="submit">Đăng nhập</button>
+        <div id="googleLoginBlock" class="google-login hidden">
+          <div class="login-divider"><span>hoặc</span></div>
+          <div id="googleButton" class="google-button-host"></div>
+          <small>Lần đầu đăng nhập Google, tài khoản cần admin duyệt mới vào được.</small>
+        </div>
       </form>
     </section>
 
@@ -236,6 +263,14 @@
         </div>
 
         <section id="adminUsersSection" class="admin-section">
+          <div id="adminPendingBox" class="admin-pending hidden">
+            <strong>Chờ duyệt <span id="adminPendingCount">0</span></strong>
+            <div id="adminPendingList"></div>
+          </div>
+          <form id="allowEmailForm" class="create-user-form allow-email-form">
+            <input id="allowEmailInput" type="email" placeholder="Duyệt trước Gmail (VD: ten@gmail.com)" required spellcheck="false" />
+            <button type="submit">Duyệt Gmail</button>
+          </form>
           <form id="createUserForm" class="create-user-form">
             <input id="newUsername" placeholder="Tài khoản mới" required spellcheck="false" />
             <input id="newPassword" placeholder="Mật khẩu mới (12+ ký tự)" minlength="12" required type="password" />
@@ -256,6 +291,13 @@
       </div>
     </section>
 
-    <script src="./app.js?v=20261016-matched-green"></script>
+    <script src="./symbol-catalog.js?v=20261217-sym"></script>
+    <script src="./symbol-picker.js?v=20261217-sym"></script>
+    <script src="./price-extremes.js?v=20261217-hl"></script>
+    <script src="./drawing-tools.js?v=20261217-draw"></script>
+    <script src="./rt-zones.js?v=20261217-rt2"></script>
+    <script src="./trend-structure.js?v=20261217-trend11"></script>
+    <script src="./app.js?v=20261217-signup"></script>
+    <script src="./mobile-layout.js?v=20261217-mobile"></script>
   </body>
 </html>

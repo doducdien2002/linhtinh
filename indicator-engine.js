@@ -3,8 +3,8 @@ const COLORS = {
   text: '#d1d4dc',
   grid: '#283142',
   border: '#2f3a4c',
-  candleUp: '#00b300',
-  candleDown: '#ff1515',
+  candleUp: '#089981',
+  candleDown: '#f23645',
   lime: '#7fff00',
   yellow: '#ffff00',
   gold: '#daa520',
@@ -13,8 +13,8 @@ const COLORS = {
   cyan: '#00f0ff',
   kcb: '#c8f3ff',
   mlp: '#fff6a6',
-  boysBuy: '#00b300',
-  boysSell: '#ff1515',
+  boysBuy: '#089981',
+  boysSell: '#f23645',
   blinkGreen: '#00b300',
   markerAdd: '#ffd199',
 };
@@ -1561,9 +1561,554 @@ function computeIndicators(candles, levels, options = {}) {
     : tradeMarkers;
   const markers = [...diamondMarkers, ...visibleTradeMarkers, ...diamondLineTradeMarkers].sort((a, b) => a.index - b.index);
 
-  return { ksi, bullishness, markers, trendPhases, diamondLine };
+  // New RT candles, price leaving a zone and the trend structure are decided on
+  // closed candles only: the forming candle can still change. Like Nosd, the
+  // forming candle's wick may already finish a zone (a wick only grows, so a
+  // zone it finished never comes back: no flicker).
+  const closedCandles = withoutFormingCandle(candles, options.interval);
+  const rtZones = options.rt && options.rt.enabled === false
+    ? []
+    : computeRtZones(candles, { ...options.rt, formingLast: closedCandles.length < candles.length });
+
+  const trend = computeTrendStructure(closedCandles, options.interval, options.trend, options.trendFrames);
+  return { ksi, bullishness, markers, trendPhases, diamondLine, rtZones, trend };
 }
 
+// ---- RT (retest) zones ----------------------------------------------------
+// RT SELL: the first red candle after a run of green candles (the turn at
+// the top of a push). RT BUY: the first green candle after a run of reds.
+// The zone is that candle's full range (wicks included). It is shown once a
+// later candle sits completely outside it; it expires when price closes
+// (or wicks) through it from the other side.
+const RT_DEFAULTS = {
+  enabled: true,
+  // Like Nosd: when a zone is confirmed, a still-valid zone of the OTHER side
+  // that it overlaps (any amount) is finished. Checked against Nosd's replay:
+  // XAUUSD 17/12, SELL 11:35 disappears the bar BUY 12:00 is confirmed.
+  oppositeDrop: 'any', // off | any | percent (uses overlapPercent)
+  side: 'both', // both | sell | buy
+  leaveMode: 'leave', // leave: a candle fully outside the zone; confirm: a close beyond it
+  discardMode: 'close', // before leaving: drop the RT candle on a close (or 'wick') beyond its far side
+  expireMode: 'close', // close: a close through the zone; touch: price touching it
+  wickThrough: true, // a wick going right through the zone also expires it
+  overlapKeepNewest: true,
+  overlapPercent: 50,
+  insideDropsOld: true,
+  maxActivePerSide: 1, // like Nosd: draw only the newest still-valid zone per side
+  minOpposite: 1,
+  requireExtreme: false,
+  emaFilter: false,
+  emaLength: 50,
+  showOnlyAfterLeave: true,
+  keepExpired: true,
+  maxZones: 60,
+};
 
-module.exports = { computeLevels, computeIndicators, formatPrice };
+function normalizeRtOptions(input) {
+  const raw = input && typeof input === 'object' ? input : {};
+  const pick = (key, allowed) => (allowed.includes(raw[key]) ? raw[key] : RT_DEFAULTS[key]);
+  const bool = (key) => (typeof raw[key] === 'boolean' ? raw[key] : RT_DEFAULTS[key]);
+  const int = (key, min, max) => {
+    const value = Math.round(Number(raw[key]));
+    return Number.isFinite(value) ? clamp(value, min, max) : RT_DEFAULTS[key];
+  };
+  return {
+    enabled: bool('enabled'),
+    side: pick('side', ['both', 'sell', 'buy']),
+    leaveMode: pick('leaveMode', ['leave', 'confirm']),
+    discardMode: pick('discardMode', ['close', 'wick']),
+    expireMode: pick('expireMode', ['close', 'touch']),
+    wickThrough: bool('wickThrough'),
+    overlapKeepNewest: bool('overlapKeepNewest'),
+    overlapPercent: int('overlapPercent', 1, 100),
+    insideDropsOld: bool('insideDropsOld'),
+    maxActivePerSide: int('maxActivePerSide', 1, 20),
+    minOpposite: int('minOpposite', 1, 10),
+    requireExtreme: bool('requireExtreme'),
+    emaFilter: bool('emaFilter'),
+    emaLength: int('emaLength', 2, 400),
+    showOnlyAfterLeave: bool('showOnlyAfterLeave'),
+    keepExpired: bool('keepExpired'),
+    maxZones: int('maxZones', 1, 300),
+    formingLast: raw.formingLast === true,
+    oppositeDrop: pick('oppositeDrop', ['off', 'any', 'percent']),
+  };
+}
+
+const INTERVAL_SECONDS = { '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400, '1d': 86400 };
+
+// Drops the last candle while it is still forming (its period has not ended).
+function withoutFormingCandle(candles, interval, nowSeconds = Date.now() / 1000) {
+  const seconds = INTERVAL_SECONDS[interval];
+  const last = candles?.at?.(-1);
+  if (!seconds || !last || candles.length < 4) return candles;
+  return Number(last.time) + seconds > nowSeconds ? candles.slice(0, -1) : candles;
+}
+
+function rtCandleColor(candle) {
+  if (candle.close > candle.open) return 'green';
+  if (candle.close < candle.open) return 'red';
+  return 'flat';
+}
+
+function computeRtZones(candles, rawOptions) {
+  const opts = normalizeRtOptions(rawOptions);
+  if (!Array.isArray(candles) || candles.length < 3) return [];
+  const emaValues = opts.emaFilter ? ema(candles.map((item) => item.close), opts.emaLength) : null;
+  const pending = [];
+  const shown = [];
+  let nextId = 1;
+
+  // Does zone `newer` cover enough of `older` to replace it?
+  const replaces = (newer, older) => {
+    const height = older.top - older.bottom;
+    const covered = Math.max(0, Math.min(older.top, newer.top) - Math.max(older.bottom, newer.bottom));
+    const inside = newer.top <= older.top && newer.bottom >= older.bottom;
+    return (height > 0 && (covered / height) * 100 >= opts.overlapPercent) || (opts.insideDropsOld && inside);
+  };
+
+  const showZone = (zone, index) => {
+    if (opts.overlapKeepNewest) {
+      // "Newest" means the later RT candle, not the zone that happened to be
+      // confirmed later: an older zone confirmed on the same bar as (or after)
+      // a newer overlapping one must not wipe the newer one out.
+      const newerCover = shown.some((other) => other.side === zone.side && other.status === 'active'
+        && other.index > zone.index && replaces(other, zone));
+      if (newerCover) {
+        zone.dropped = true;
+        return;
+      }
+      for (let k = shown.length - 1; k >= 0; k -= 1) {
+        const old = shown[k];
+        if (old.side !== zone.side || old.status !== 'active' || old.index > zone.index) continue;
+        if (replaces(zone, old)) shown.splice(k, 1);
+      }
+    }
+    if (opts.oppositeDrop !== 'off') {
+      for (const old of shown) {
+        if (old.side === zone.side || old.status !== 'active' || old.index > zone.index) continue;
+        const overlap = Math.min(old.top, zone.top) - Math.max(old.bottom, zone.bottom);
+        if (overlap <= 0) continue;
+        if (opts.oppositeDrop === 'percent' && !replaces(zone, old)) continue;
+        old.status = 'expired';
+        old.endIndex = index ?? zone.index;
+      }
+    }
+    zone.shown = true;
+    zone.leftIndex = index;
+    shown.push(zone);
+  };
+
+  const formingIndex = opts.formingLast ? candles.length - 1 : -1;
+
+  for (let i = 0; i < candles.length; i += 1) {
+    const candle = candles[i];
+    const forming = i === formingIndex;
+
+    // 1. Candidates waiting for price to leave the zone.
+    for (const zone of pending.slice()) {
+      const k = pending.indexOf(zone);
+      if (zone.index >= i) continue;
+      const isBuy = zone.side === 'buy';
+      // A close only counts once the candle has closed.
+      const brokeFarSide = (!forming || opts.discardMode === 'wick') && (isBuy
+        ? (opts.discardMode === 'wick' ? candle.low : candle.close) < zone.bottom
+        : (opts.discardMode === 'wick' ? candle.high : candle.close) > zone.top);
+      if (brokeFarSide) {
+        pending.splice(k, 1);
+        if (zone.shown) {
+          zone.status = 'expired';
+          zone.endIndex = i;
+        }
+        continue;
+      }
+      // Price leaving a zone is only judged on closed candles (Nosd too).
+      const left = !forming && (opts.leaveMode === 'confirm'
+        ? (isBuy ? candle.close > zone.top : candle.close < zone.bottom)
+        : (isBuy ? candle.low > zone.top : candle.high < zone.bottom));
+      if (left) {
+        pending.splice(k, 1);
+        if (zone.shown) {
+          zone.leftIndex = i;
+        } else {
+          showZone(zone, i);
+        }
+      }
+    }
+
+    // 2. Live zones: expire when price comes back through them.
+    for (const zone of shown) {
+      if (zone.status !== 'active' || zone.leftIndex === undefined || zone.leftIndex >= i || pending.includes(zone)) continue;
+      const isBuy = zone.side === 'buy';
+      const closedThrough = !forming && (isBuy ? candle.close < zone.bottom : candle.close > zone.top);
+      const wickedThrough = opts.wickThrough && (isBuy ? candle.low < zone.bottom : candle.high > zone.top);
+      const touched = opts.expireMode === 'touch' && (isBuy ? candle.low <= zone.top : candle.high >= zone.bottom);
+      if (closedThrough || wickedThrough || touched) {
+        zone.status = 'expired';
+        zone.endIndex = i;
+      } else if (zone.retestIndex === undefined && (isBuy ? candle.low <= zone.top : candle.high >= zone.bottom)) {
+        zone.retestIndex = i;
+      }
+    }
+
+    // 3. Is this candle a new RT candle? (never the forming one)
+    if (forming) continue;
+    const color = rtCandleColor(candle);
+    if (color === 'flat') continue;
+    const side = color === 'red' ? 'sell' : 'buy';
+    if (opts.side !== 'both' && opts.side !== side) continue;
+    const opposite = color === 'red' ? 'green' : 'red';
+    let run = 0;
+    for (let j = i - 1; j >= 0 && rtCandleColor(candles[j]) === opposite; j -= 1) run += 1;
+    if (run < opts.minOpposite) continue;
+    if (opts.requireExtreme) {
+      let extreme = true;
+      for (let j = i - run; j < i; j += 1) {
+        if (side === 'sell' ? candles[j].high > candle.high : candles[j].low < candle.low) {
+          extreme = false;
+          break;
+        }
+      }
+      if (!extreme) continue;
+    }
+    if (emaValues && (side === 'sell' ? candle.close > emaValues[i] : candle.close < emaValues[i])) continue;
+
+    const zone = {
+      id: nextId,
+      side,
+      index: i,
+      top: candle.high,
+      bottom: candle.low,
+      status: 'active',
+      shown: false,
+    };
+    nextId += 1;
+    pending.push(zone);
+    if (!opts.showOnlyAfterLeave) showZone(zone, undefined);
+  }
+
+  // Like Nosd: of the zones still valid, only the newest per side are drawn
+  // (an older one comes back if the newer one gets broken).
+  const newestLive = new Set();
+  for (const side of ['buy', 'sell']) {
+    shown
+      .filter((zone) => zone.side === side && zone.status === 'active')
+      .sort((a, b) => a.index - b.index)
+      .slice(-opts.maxActivePerSide)
+      .forEach((zone) => newestLive.add(zone));
+  }
+
+  const result = shown
+    .slice()
+    .sort((a, b) => a.index - b.index)
+    .filter((zone) => (zone.status === 'active' ? newestLive.has(zone) : opts.keepExpired))
+    .slice(-opts.maxZones)
+    .map((zone) => ({
+      side: zone.side,
+      status: zone.status,
+      time: candles[zone.index].time,
+      endTime: zone.endIndex !== undefined ? candles[zone.endIndex].time : null,
+      leftTime: zone.leftIndex !== undefined ? candles[zone.leftIndex].time : null,
+      retestTime: zone.retestIndex !== undefined ? candles[zone.retestIndex].time : null,
+      top: quantizePrice(zone.top),
+      bottom: quantizePrice(zone.bottom),
+    }));
+  return result;
+}
+
+// ---- Trend: H4 · H1 · M15 + the chart's timeframe ---------------------------
+// Direction comes from market structure (breaks of confirmed swing highs /
+// lows), cross-checked with EMA 34/89; ADX says whether the move is strong.
+const TREND_TF_SECONDS = { '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400, '1d': 86400 };
+const TREND_FRAMES = ['4h', '1h', '15m'];
+const TREND_DEFAULTS = {
+  enabled: true,
+  pivotLength: 5,
+  adxLength: 14,
+  adxWeak: 20,
+};
+
+function normalizeTrendOptions(input) {
+  const raw = input && typeof input === 'object' ? input : {};
+  const int = (key, min, max) => {
+    const value = Math.round(Number(raw[key]));
+    return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : TREND_DEFAULTS[key];
+  };
+  return {
+    enabled: raw.enabled !== false,
+    pivotLength: int('pivotLength', 1, 20),
+    adxLength: int('adxLength', 2, 100),
+    adxWeak: int('adxWeak', 1, 100),
+  };
+}
+
+function aggregateCandles(candles, seconds) {
+  const out = [];
+  for (const candle of candles) {
+    const bucket = Math.floor(candle.time / seconds) * seconds;
+    const last = out[out.length - 1];
+    if (last && last.time === bucket) {
+      last.high = Math.max(last.high, candle.high);
+      last.low = Math.min(last.low, candle.low);
+      last.close = candle.close;
+    } else {
+      out.push({ time: bucket, open: candle.open, high: candle.high, low: candle.low, close: candle.close });
+    }
+  }
+  return out;
+}
+
+// Real higher-timeframe candles when the client sent them, brought up to date
+// with the chart's newest candles; otherwise built from the chart's candles.
+function trendFrameCandles(name, chartCandles, provided) {
+  const seconds = TREND_TF_SECONDS[name];
+  const built = aggregateCandles(chartCandles, seconds);
+  if (!Array.isArray(provided) || provided.length < 10) return built;
+  const frame = provided.map((c) => ({ ...c }));
+  const lastTime = frame[frame.length - 1].time;
+  for (const bar of built) {
+    if (bar.time < lastTime) continue;
+    if (bar.time === lastTime) {
+      const last = frame[frame.length - 1];
+      last.high = Math.max(last.high, bar.high);
+      last.low = Math.min(last.low, bar.low);
+      last.close = bar.close;
+    } else frame.push(bar);
+  }
+  return frame;
+}
+
+function emaSeries(values, length) {
+  const k = 2 / (length + 1);
+  const out = [];
+  let prev = null;
+  for (const value of values) {
+    prev = prev === null ? value : value * k + prev * (1 - k);
+    out.push(prev);
+  }
+  return out;
+}
+
+function adxLast(candles, length) {
+  if (candles.length < length * 2 + 1) return null;
+  let tr = 0;
+  let plus = 0;
+  let minus = 0;
+  let adx = null;
+  const dxs = [];
+  for (let i = 1; i < candles.length; i += 1) {
+    const c = candles[i];
+    const p = candles[i - 1];
+    const up = c.high - p.high;
+    const down = p.low - c.low;
+    const pdm = up > down && up > 0 ? up : 0;
+    const mdm = down > up && down > 0 ? down : 0;
+    const t = Math.max(c.high - c.low, Math.abs(c.high - p.close), Math.abs(c.low - p.close));
+    if (i <= length) {
+      tr += t;
+      plus += pdm;
+      minus += mdm;
+      if (i < length) continue;
+    } else {
+      tr = tr - tr / length + t;
+      plus = plus - plus / length + pdm;
+      minus = minus - minus / length + mdm;
+    }
+    const pdi = tr ? (100 * plus) / tr : 0;
+    const mdi = tr ? (100 * minus) / tr : 0;
+    const dx = pdi + mdi ? (100 * Math.abs(pdi - mdi)) / (pdi + mdi) : 0;
+    if (adx === null) {
+      dxs.push(dx);
+      if (dxs.length === length) adx = dxs.reduce((a, b) => a + b, 0) / length;
+    } else adx = (adx * (length - 1) + dx) / length;
+  }
+  return adx;
+}
+
+// One pass over the candles. A swing high/low is confirmed `length` bars after
+// it forms. A close over the structure high is a break up; the trend then only
+// turns down on a close under the low that leg started from (the "protected"
+// low), not on every pullback low. Same for downtrends.
+// The structure high is the highest unbroken swing high: a lower high that
+// forms inside a pullback does not replace it, so closing over that lower high
+// is not a new break and does not move the protected low up. Only a close over
+// the leg's real top does (higher high = new break, like Nosd / SMC structure).
+function swingStructure(candles, length) {
+  const trend = new Array(candles.length).fill(0);
+  const events = [];
+  let lastHigh = null;
+  let lastLow = null;
+  let state = 0;
+  let guard = null; // { price, index }: close beyond it flips the trend
+  const extreme = (from, to, pick) => {
+    let best = from;
+    for (let k = from + 1; k <= to; k += 1) {
+      if (pick === 'low' ? candles[k].low < candles[best].low : candles[k].high > candles[best].high) best = k;
+    }
+    return { index: best, price: pick === 'low' ? candles[best].low : candles[best].high };
+  };
+  for (let j = 0; j < candles.length; j += 1) {
+    const p = j - length;
+    if (p >= length) {
+      let isHigh = true;
+      let isLow = true;
+      for (let k = p - length; k <= p + length && (isHigh || isLow); k += 1) {
+        if (k === p) continue;
+        if (k < p ? candles[k].high >= candles[p].high : candles[k].high > candles[p].high) isHigh = false;
+        if (k < p ? candles[k].low <= candles[p].low : candles[k].low < candles[p].low) isLow = false;
+      }
+      if (isHigh && (!lastHigh || lastHigh.broken || candles[p].high > lastHigh.price)) {
+        lastHigh = { index: p, price: candles[p].high, broken: false };
+      }
+      if (isLow && (!lastLow || lastLow.broken || candles[p].low < lastLow.price)) {
+        lastLow = { index: p, price: candles[p].low, broken: false };
+      }
+    }
+    const close = candles[j].close;
+    if (state === 1 && guard && close < guard.price) {
+      events.push({ index: j, dir: -1, change: true, level: guard.price, pivotIndex: guard.index });
+      guard = extreme(guard.index, j, 'high');
+      state = -1;
+      // A new downtrend: its structure low is the next swing low that forms.
+      lastLow = null;
+    } else if (state === -1 && guard && close > guard.price) {
+      events.push({ index: j, dir: 1, change: true, level: guard.price, pivotIndex: guard.index });
+      guard = extreme(guard.index, j, 'low');
+      state = 1;
+      // A new uptrend: its structure high is the next swing high that forms.
+      lastHigh = null;
+    } else if (state !== -1 && lastHigh && !lastHigh.broken && close > lastHigh.price) {
+      lastHigh.broken = true;
+      events.push({ index: j, dir: 1, change: state !== 1, level: lastHigh.price, pivotIndex: lastHigh.index });
+      guard = extreme(lastHigh.index, j, 'low');
+      state = 1;
+    } else if (state !== 1 && lastLow && !lastLow.broken && close < lastLow.price) {
+      lastLow.broken = true;
+      events.push({ index: j, dir: -1, change: state !== -1, level: lastLow.price, pivotIndex: lastLow.index });
+      guard = extreme(lastLow.index, j, 'high');
+      state = -1;
+    }
+    trend[j] = state;
+  }
+  return { trend, events, guard, state };
+}
+
+function analyseFrame(tf, candles, opts) {
+  const structure = swingStructure(candles, opts.pivotLength);
+  const closes = candles.map((c) => c.close);
+  const ema34 = emaSeries(closes, 34).at(-1);
+  const ema89 = emaSeries(closes, 89).at(-1);
+  const close = closes.at(-1);
+  const emaDir = close > ema34 && ema34 > ema89 ? 1 : close < ema34 && ema34 < ema89 ? -1 : 0;
+  let dir = structure.state;
+  if (dir === 0) dir = emaDir;
+  const adx = adxLast(candles, opts.adxLength);
+  const weak = dir !== 0 && ((adx !== null && adx < opts.adxWeak) || (emaDir !== 0 && emaDir !== dir));
+  // Price that flips this frame: a close under the last swing low (uptrend)
+  // or over the last swing high (downtrend).
+  const flip = structure.state !== 0 && structure.guard
+    ? {
+        side: structure.state === 1 ? 'below' : 'above',
+        price: structure.guard.price,
+        time: candles[structure.guard.index]?.time ?? null,
+      }
+    : null;
+  return {
+    tf,
+    trend: dir > 0 ? 'up' : dir < 0 ? 'down' : 'side',
+    weak,
+    adx: adx === null ? null : Math.round(adx * 10) / 10,
+    flip,
+    structure,
+    candles,
+  };
+}
+
+function trendAt(frame, time) {
+  let lo = 0;
+  let hi = frame.candles.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (frame.candles[mid].time <= time) {
+      found = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  const value = found > 0 ? frame.structure.trend[found - 1] : 0;
+  return value > 0 ? 'up' : value < 0 ? 'down' : 'side';
+}
+
+function computeTrendStructure(candles, interval = '5m', rawOptions, providedFrames) {
+  const opts = normalizeTrendOptions(rawOptions);
+  if (!opts.enabled || !Array.isArray(candles) || candles.length < opts.pivotLength * 2 + 2) return null;
+  const tf = TREND_TF_SECONDS[interval] ? interval : '5m';
+  const given = providedFrames && typeof providedFrames === 'object' ? providedFrames : {};
+  const names = TREND_FRAMES.filter((name) => TREND_TF_SECONDS[name] >= TREND_TF_SECONDS[tf]);
+  const frames = names.map((name) =>
+    analyseFrame(
+      name,
+      name === tf ? candles : withoutFormingCandle(trendFrameCandles(name, candles, given[name]), name),
+      opts,
+    ),
+  );
+  const chartFrame = frames.find((f) => f.tf === tf) || analyseFrame(tf, candles, opts);
+  const byTf = Object.fromEntries([...frames, chartFrame].map((f) => [f.tf, f]));
+
+  // The big picture is H4 + H1 (or the two highest frames available).
+  const bigNames = ['4h', '1h'].filter((n) => byTf[n]);
+  const bigTrends = bigNames.map((n) => byTf[n].trend);
+  const big = bigTrends.length && bigTrends.every((t) => t === bigTrends[0]) ? bigTrends[0] : 'side';
+
+  // Frames the chart's timeframe is compared with: the next two above it.
+  const compareNames = TREND_FRAMES.slice().reverse().filter((n) => TREND_TF_SECONDS[n] > TREND_TF_SECONDS[tf]).slice(0, 2);
+  const compare = compareNames.map((n) => ({ tf: n, trend: byTf[n].trend }));
+
+  // Latest break on the chart's timeframe that changed its trend.
+  const change = chartFrame.structure.events.filter((e) => e.change).at(-1);
+  const lastBreak = change
+    ? {
+        dir: change.dir > 0 ? 'up' : 'down',
+        level: change.level,
+        pivotTime: candles[change.pivotIndex].time,
+        time: candles[change.index].time,
+        higher: compareNames.map((n) => ({ tf: n, trend: trendAt(byTf[n], candles[change.index].time) })),
+      }
+    : null;
+
+  // Reversal levels, frames sharing a price grouped together.
+  const order = [...new Set([...TREND_FRAMES, tf])].filter((n) => byTf[n]);
+  const groups = [];
+  for (const name of order) {
+    const flip = byTf[name].flip;
+    if (!flip) continue;
+    const same = groups.find((g) => g.side === flip.side && Math.abs(g.price - flip.price) < 1e-6);
+    // `time`: the swing the level comes from, taken from the smallest frame in the group.
+    if (same) {
+      same.tfs.push(name);
+      if (TREND_TF_SECONDS[name] < TREND_TF_SECONDS[same.timeFrom]) {
+        same.time = flip.time;
+        same.timeFrom = name;
+      }
+    } else groups.push({ side: flip.side, price: flip.price, time: flip.time, timeFrom: name, tfs: [name] });
+  }
+
+  const rows = order.map((name) => ({ tf: name, trend: byTf[name].trend, weak: byTf[name].weak, adx: byTf[name].adx }));
+  return {
+    tf,
+    big,
+    bigFrames: bigNames,
+    rows,
+    chart: {
+      trend: chartFrame.trend,
+      weak: chartFrame.weak,
+      flip: chartFrame.flip,
+    },
+    compare,
+    flips: groups.map(({ timeFrom, ...group }) => group),
+    lastBreak,
+  };
+}
+
+module.exports = { computeLevels, computeIndicators, computeRtZones, normalizeRtOptions, computeTrendStructure, formatPrice };
 

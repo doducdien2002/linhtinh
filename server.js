@@ -4,6 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { tv } = require('tradingview-api-adapter');
 const { computeLevels, computeIndicators } = require('./indicator-engine');
+const symbolCatalog = require('./symbol-catalog');
 
 const root = __dirname;
 const port = Number(process.env.PORT || 8097);
@@ -34,6 +35,12 @@ const telegramSignalsCollectionName = process.env.FIRESTORE_SIGNALS_COLLECTION |
 const pushSubscriptionsCollectionName = process.env.FIRESTORE_PUSH_SUBSCRIPTIONS_COLLECTION || 'craziiPushSubscriptions';
 const pushDeliveriesCollectionName = process.env.FIRESTORE_PUSH_DELIVERIES_COLLECTION || 'craziiPushDeliveries';
 const authCacheTtlMs = Number(process.env.AUTH_CACHE_TTL_MS || 5000);
+// Google sign-in (Google Identity Services). Create an OAuth client of type
+// "Web application" in Google Cloud Console, add the site's origin to
+// "Authorized JavaScript origins", and put its client id here.
+const googleClientId = String(process.env.GOOGLE_CLIENT_ID || '').trim();
+// Self sign-up with username + password. New accounts wait for an admin.
+const registrationOpen = process.env.AUTH_REGISTRATION !== 'off';
 const deviceWriteIntervalMs = Number(process.env.DEVICE_WRITE_INTERVAL_MS || 300000);
 const realtimePricePollMs = Math.max(Number(process.env.REALTIME_PRICE_POLL_MS || 60_000), 2_000);
 const priceCacheTtlMs = Math.max(Number(process.env.PRICE_CACHE_TTL_MS || realtimePricePollMs - 1000), 5_000);
@@ -54,6 +61,7 @@ const priceFetchPending = new Map();
 const apiLimitCooldowns = new Map();
 const blockedFileNames = new Set([
   'server.js',
+  'local-firestore.js',
   'indicator-engine.js',
   'package.json',
   'package-lock.json',
@@ -72,9 +80,12 @@ const contentTypes = {
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
   '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
 };
+const servableExtensions = new Set(['.html', '.css', '.js', '.svg', '.png', '.ico', '.webmanifest']);
 
 function securityHeaders(type) {
   const headers = {
@@ -83,17 +94,19 @@ function securityHeaders(type) {
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'same-origin',
-    'Cross-Origin-Opener-Policy': 'same-origin',
+    // Google sign-in opens a popup that must be able to message back.
+    'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
     'Cross-Origin-Resource-Policy': 'same-origin',
     'Origin-Agent-Cluster': '?1',
     'X-Permitted-Cross-Domain-Policies': 'none',
     'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
     'Content-Security-Policy': [
       "default-src 'self'",
-      "script-src 'self' https://cdn.jsdelivr.net",
-      "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data:",
-      "connect-src 'self' https://api.telegram.org wss://stream.binance.com:9443 wss://ws.twelvedata.com",
+      "script-src 'self' https://cdn.jsdelivr.net https://accounts.google.com/gsi/client",
+      "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
+      "img-src 'self' data: https://*.googleusercontent.com",
+      "frame-src https://accounts.google.com/gsi/",
+      "connect-src 'self' https://api.telegram.org wss://stream.binance.com:9443 wss://ws.twelvedata.com https://accounts.google.com/gsi/",
       "frame-ancestors 'none'",
       "base-uri 'self'",
       "form-action 'self'",
@@ -167,6 +180,13 @@ function getFirestore() {
 
     if (!getApps().length) {
       const serviceAccount = readFirebaseServiceAccount();
+      if (!serviceAccount && !isProduction) {
+        // Dev machine without Firebase credentials: keep data in a local file.
+        const { createLocalFirestore } = require('./local-firestore');
+        firestore = createLocalFirestore(path.join(root, 'local-firestore.store.json'));
+        console.warn('Firebase not configured: using local-firestore.store.json (dev only). Login: admin / ' + (process.env.CRAZII_ADMIN_PASSWORD ? '$CRAZII_ADMIN_PASSWORD' : 'admin123'));
+        return firestore;
+      }
       if (!serviceAccount) {
         if (!firestoreInitErrorShown) {
           console.error(firebaseConfigError());
@@ -329,7 +349,12 @@ async function requireAuthenticatedRequest(req, res) {
     const store = await loadAuthStore();
     return await resolveSession(store, { sessionId }, req);
   } catch (error) {
-    sendJson(res, error.status || 401, { ok: false, error: error.message, reason: error.reason || 'unauthorized' });
+    if (!error.status) console.warn(`Auth check failed (server side): ${error.message}`);
+    sendJson(res, authFailureStatus(error), {
+      ok: false,
+      error: error.status ? error.message : 'Máy chủ đang bận, thử lại sau giây lát.',
+      reason: authFailureReason(error, 'unauthorized'),
+    });
     return null;
   }
 }
@@ -377,6 +402,9 @@ function sanitizeUser(user, includeAdminFields = false) {
     displayName: user.displayName || user.username,
     role: user.role || 'user',
     enabled: user.enabled !== false,
+    status: userStatus(user),
+    email: user.email || '',
+    provider: user.googleSub ? 'google' : 'password',
   };
 
   if (!includeAdminFields) return safeUser;
@@ -391,6 +419,9 @@ function sanitizeUser(user, includeAdminFields = false) {
     activeAt: user.activeAt || '',
     createdAt: user.createdAt || '',
     loginCount: Number(user.loginCount || 0),
+    contact: user.contact || '',
+    signupIp: user.signupIp || '',
+    approvedAt: user.approvedAt || '',
   };
 }
 
@@ -409,6 +440,43 @@ function sanitizeSession(session, store) {
     expiresAt: session.expiresAt || '',
     revokedAt: session.revokedAt || '',
     revokedReason: session.revokedReason || '',
+  };
+}
+
+// 'active' | 'pending' (signed up, waiting for an admin) | 'rejected'.
+// Accounts created before this field existed are active.
+function userStatus(user) {
+  return user?.status || 'active';
+}
+
+function pendingApprovalError(user) {
+  if (userStatus(user) === 'rejected') {
+    return sessionError(403, 'Tài khoản đã bị admin từ chối.', 'rejected');
+  }
+  return sessionError(403, 'Tài khoản đang chờ admin duyệt. Bạn sẽ vào được ngay sau khi được duyệt.', 'pending_approval');
+}
+
+function newUserRecord(fields) {
+  return {
+    id: createId('user'),
+    username: '',
+    displayName: '',
+    role: 'user',
+    enabled: true,
+    status: 'active',
+    email: '',
+    googleSub: '',
+    passwordSalt: '',
+    passwordHash: '',
+    activeSessionId: '',
+    activeDeviceId: '',
+    activeDeviceName: '',
+    activeIp: '',
+    activeUserAgent: '',
+    activeAt: '',
+    createdAt: nowIso(),
+    loginCount: 0,
+    ...fields,
   };
 }
 
@@ -594,6 +662,19 @@ function clearLoginFailures(key) {
   loginAttempts.delete(key);
 }
 
+// Errors thrown by resolveSession() carry a status (401/403/409). Anything else
+// (Firestore down, quota exceeded, timeout) is the server's fault, not the
+// session's: answer 503 so the browser keeps its session and retries instead
+// of logging the user out.
+function authFailureStatus(error) {
+  return error && error.status ? error.status : 503;
+}
+
+function authFailureReason(error, fallback) {
+  if (error && error.status) return error.reason || fallback;
+  return 'server_unavailable';
+}
+
 function sessionError(status, message, reason = '') {
   const error = new Error(message);
   error.status = status;
@@ -617,7 +698,17 @@ async function resolveSession(store, payload = {}, req = null) {
 
   const session = store.sessions.find((item) => item.id === sessionId);
   if (!session || session.revokedAt) {
-    throw sessionError(401, 'Phiên đăng nhập không hợp lệ.', session?.revokedReason || 'invalid_session');
+    const reason = session?.revokedReason || 'invalid_session';
+    const messages = {
+      another_device_login: [409, 'Tài khoản này vừa đăng nhập trên thiết bị khác.'],
+      logout: [401, 'Bạn đã đăng xuất.'],
+      expired: [401, 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.'],
+      disabled: [403, 'Tài khoản đã bị khóa.'],
+      admin_kick: [401, 'Admin đã đăng xuất phiên này.'],
+      device_mismatch: [401, 'Thiết bị không khớp với phiên đăng nhập.'],
+    };
+    const [status, message] = messages[reason] || [401, 'Phiên đăng nhập không hợp lệ.'];
+    throw sessionError(status, message, reason);
   }
 
   if (new Date(session.expiresAt).getTime() <= Date.now()) {
@@ -629,7 +720,7 @@ async function resolveSession(store, payload = {}, req = null) {
   }
 
   const user = store.users.find((item) => item.id === session.userId);
-  if (!user || user.enabled === false) {
+  if (!user || user.enabled === false || userStatus(user) !== 'active') {
     revokeSession(session, 'disabled');
     await saveAuthStore(store);
     throw sessionError(403, 'Tài khoản đã bị khóa.', 'disabled');
@@ -647,6 +738,13 @@ async function resolveSession(store, payload = {}, req = null) {
     revokeSession(session, 'another_device_login');
     await saveAuthStore(store);
     throw sessionError(409, 'Tài khoản này đang đăng nhập trên thiết bị khác.', 'another_device_login');
+  }
+
+  // Sliding expiry: a session in use is extended, so a daily user is not
+  // logged out 14 days after their last login. Saved at most ~once a week.
+  if (new Date(session.expiresAt).getTime() - Date.now() < sessionTtlMs / 2) {
+    session.expiresAt = new Date(Date.now() + sessionTtlMs).toISOString();
+    await saveAuthStore(store);
   }
 
   session.lastSeenAt = nowIso();
@@ -690,6 +788,16 @@ async function handleAuthLogin(req, res) {
     }
 
     clearLoginFailures(key);
+    if (userStatus(user) !== 'active') throw pendingApprovalError(user);
+    const session = await startUserSession(store, user, payload, req);
+    sendJson(res, 200, { ok: true, sessionId: session.id, user: sanitizeUser(user) });
+  } catch (error) {
+    sendJson(res, error.status || 400, { ok: false, error: error.message, reason: error.reason || '' });
+  }
+}
+
+// One active session per user: a new login revokes the previous one.
+async function startUserSession(store, user, payload, req) {
     const now = nowIso();
     const oldActive = store.sessions.find((item) => item.id === user.activeSessionId);
     revokeSession(oldActive, 'another_device_login');
@@ -718,6 +826,141 @@ async function handleAuthLogin(req, res) {
     user.activeAt = now;
     user.loginCount = Number(user.loginCount || 0) + 1;
     await saveAuthStore(store);
+    return session;
+}
+
+const registerAttempts = new Map();
+
+function tooManyRegistrations(req) {
+  const ip = requestIp(req);
+  const now = Date.now();
+  const recent = (registerAttempts.get(ip) || []).filter((time) => now - time < 60 * 60 * 1000);
+  if (recent.length >= 5) return true;
+  recent.push(now);
+  registerAttempts.set(ip, recent);
+  return false;
+}
+
+async function handleAuthConfig(req, res) {
+  sendJson(res, 200, { ok: true, googleClientId, registrationOpen });
+}
+
+async function handleAuthRegister(req, res) {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { ok: false, error: 'Method not allowed' });
+    return;
+  }
+  if (rejectCrossOrigin(req, res)) return;
+
+  try {
+    if (!registrationOpen) throw sessionError(403, 'Đăng ký đang tạm đóng.');
+    const payload = await readJsonBody(req);
+    const username = String(payload.username || '').trim();
+    if (!/^[a-zA-Z0-9_.-]{3,32}$/.test(username)) {
+      throw sessionError(400, 'Tên tài khoản 3-32 ký tự, chỉ dùng chữ/số/._-');
+    }
+    const password = validatePassword(payload.password);
+    const displayName = String(payload.displayName || '').trim().slice(0, 60);
+    const contact = String(payload.contact || '').trim().slice(0, 120);
+    if (tooManyRegistrations(req)) {
+      throw sessionError(429, 'Đăng ký quá nhiều lần, thử lại sau 1 giờ.');
+    }
+
+    const store = await loadAuthStore();
+    if (findUserByUsername(store, username)) throw sessionError(409, 'Tên tài khoản đã có người dùng.');
+    const hashed = hashPassword(password);
+    store.users.push(newUserRecord({
+      username,
+      displayName: displayName || username,
+      status: 'pending',
+      contact,
+      passwordSalt: hashed.salt,
+      passwordHash: hashed.hash,
+      signupIp: requestIp(req),
+    }));
+    await saveAuthStore(store);
+    sendJson(res, 200, {
+      ok: true,
+      pending: true,
+      message: 'Đã đăng ký. Tài khoản đang chờ admin duyệt, sau khi duyệt bạn đăng nhập bằng tài khoản này.',
+    });
+  } catch (error) {
+    sendJson(res, error.status || 400, { ok: false, error: error.message, reason: error.reason || '' });
+  }
+}
+
+// Verifies a Google ID token (from Google Identity Services) with Google's
+// tokeninfo endpoint and checks it was issued for this site's client id.
+async function verifyGoogleIdToken(idToken) {
+  if (!googleClientId) throw sessionError(503, 'Chưa cấu hình đăng nhập Google (GOOGLE_CLIENT_ID).');
+  const token = String(idToken || '').trim();
+  if (!token || token.length > 4096) throw sessionError(400, 'Thiếu mã đăng nhập Google.');
+  let info;
+  try {
+    const response = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(token)}`);
+    info = await response.json();
+    if (!response.ok) throw new Error(info?.error_description || 'invalid token');
+  } catch (error) {
+    throw sessionError(401, 'Đăng nhập Google không hợp lệ, thử lại.', 'google_invalid');
+  }
+  const issuerOk = info.iss === 'accounts.google.com' || info.iss === 'https://accounts.google.com';
+  const fresh = Number(info.exp || 0) * 1000 > Date.now();
+  const verified = info.email_verified === true || info.email_verified === 'true';
+  if (info.aud !== googleClientId || !issuerOk || !fresh || !info.sub || !info.email || !verified) {
+    throw sessionError(401, 'Đăng nhập Google không hợp lệ, thử lại.', 'google_invalid');
+  }
+  return {
+    sub: String(info.sub),
+    email: String(info.email).toLowerCase(),
+    name: String(info.name || '').slice(0, 60),
+    picture: String(info.picture || ''),
+  };
+}
+
+function uniqueUsernameFromEmail(store, email) {
+  const base = email.split('@')[0].replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 24) || 'google';
+  let candidate = base.length >= 3 ? base : `${base}_gg`;
+  for (let n = 2; findUserByUsername(store, candidate); n += 1) candidate = `${base}${n}`;
+  return candidate;
+}
+
+async function handleAuthGoogle(req, res) {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { ok: false, error: 'Method not allowed' });
+    return;
+  }
+  if (rejectCrossOrigin(req, res)) return;
+
+  try {
+    const payload = await readJsonBody(req);
+    const profile = await verifyGoogleIdToken(payload.credential);
+    const store = await loadAuthStore();
+    let user = store.users.find((item) => item.googleSub && item.googleSub === profile.sub)
+      || store.users.find((item) => item.email && item.email.toLowerCase() === profile.email);
+
+    if (!user) {
+      // First time this Gmail signs in: create the account, waiting for an admin.
+      user = newUserRecord({
+        username: uniqueUsernameFromEmail(store, profile.email),
+        displayName: profile.name || profile.email,
+        email: profile.email,
+        googleSub: profile.sub,
+        status: 'pending',
+        signupIp: requestIp(req),
+      });
+      store.users.push(user);
+      await saveAuthStore(store);
+      throw pendingApprovalError(user);
+    }
+
+    if (!user.googleSub) user.googleSub = profile.sub;
+    if (!user.email) user.email = profile.email;
+    if (user.enabled === false) throw sessionError(403, 'Tài khoản đã bị khóa.', 'disabled');
+    if (userStatus(user) !== 'active') {
+      await saveAuthStore(store);
+      throw pendingApprovalError(user);
+    }
+    const session = await startUserSession(store, user, payload, req);
     sendJson(res, 200, { ok: true, sessionId: session.id, user: sanitizeUser(user) });
   } catch (error) {
     sendJson(res, error.status || 400, { ok: false, error: error.message, reason: error.reason || '' });
@@ -737,7 +980,12 @@ async function handleAuthCheck(req, res) {
     const auth = await resolveSession(store, payload, req);
     sendJson(res, 200, { ok: true, user: sanitizeUser(auth.user) });
   } catch (error) {
-    sendJson(res, error.status || 401, { ok: false, error: error.message, reason: error.reason || '' });
+    if (!error.status) console.warn(`Auth check failed (server side): ${error.message}`);
+    sendJson(res, authFailureStatus(error), {
+      ok: false,
+      error: error.status ? error.message : 'Máy chủ đang bận, thử lại sau giây lát.',
+      reason: authFailureReason(error, ''),
+    });
   }
 }
 
@@ -796,25 +1044,15 @@ async function handleAuthAdmin(req, res, url) {
         return;
       }
 
-      const createdAt = nowIso();
       const hashed = hashPassword(password);
-      store.users.push({
-        id: createId('user'),
+      store.users.push(newUserRecord({
         username,
         displayName: String(payload.displayName || username).trim().slice(0, 60) || username,
         role,
-        enabled: true,
         passwordSalt: hashed.salt,
         passwordHash: hashed.hash,
-        activeSessionId: '',
-        activeDeviceId: '',
-        activeDeviceName: '',
-        activeIp: '',
-        activeUserAgent: '',
-        activeAt: '',
-        createdAt,
-        loginCount: 0,
-      });
+        approvedAt: nowIso(),
+      }));
       await saveAuthStore(store);
       sendJson(res, 200, { ok: true });
       return;
@@ -832,6 +1070,71 @@ async function handleAuthAdmin(req, res, url) {
         active.revokedReason = 'admin_kick';
       }
       user.activeSessionId = '';
+      await saveAuthStore(store);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (url.pathname === '/api/auth/admin/approve-user' || url.pathname === '/api/auth/admin/reject-user') {
+      const user = store.users.find((item) => item.id === String(payload.userId || ''));
+      if (!user) {
+        sendJson(res, 404, { ok: false, error: 'Không tìm thấy tài khoản.' });
+        return;
+      }
+      const approve = url.pathname.endsWith('/approve-user');
+      user.status = approve ? 'active' : 'rejected';
+      user.approvedAt = approve ? nowIso() : '';
+      user.approvedBy = approve ? admin.user.username : '';
+      if (!approve) {
+        revokeSession(store.sessions.find((item) => item.id === user.activeSessionId), 'disabled');
+        user.activeSessionId = '';
+      }
+      await saveAuthStore(store);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (url.pathname === '/api/auth/admin/delete-user') {
+      const index = store.users.findIndex((item) => item.id === String(payload.userId || ''));
+      if (index < 0) {
+        sendJson(res, 404, { ok: false, error: 'Không tìm thấy tài khoản.' });
+        return;
+      }
+      if (store.users[index].id === admin.user.id) {
+        sendJson(res, 400, { ok: false, error: 'Không thể xóa tài khoản admin đang dùng.' });
+        return;
+      }
+      const [removed] = store.users.splice(index, 1);
+      store.sessions.forEach((session) => {
+        if (session.userId === removed.id) revokeSession(session, 'disabled');
+      });
+      await saveAuthStore(store);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    // Pre-approve a Gmail: the account is created now (active) and is linked
+    // to Google the first time that address signs in with Google.
+    if (url.pathname === '/api/auth/admin/allow-email') {
+      const email = String(payload.email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        sendJson(res, 400, { ok: false, error: 'Email không hợp lệ.' });
+        return;
+      }
+      const existing = store.users.find((item) => item.email && item.email.toLowerCase() === email);
+      if (existing) {
+        existing.status = 'active';
+        existing.approvedAt = nowIso();
+        existing.approvedBy = admin.user.username;
+      } else {
+        store.users.push(newUserRecord({
+          username: uniqueUsernameFromEmail(store, email),
+          displayName: email,
+          email,
+          approvedAt: nowIso(),
+          approvedBy: admin.user.username,
+        }));
+      }
       await saveAuthStore(store);
       sendJson(res, 200, { ok: true });
       return;
@@ -938,6 +1241,18 @@ function handleAuth(req, res, url) {
   }
   if (url.pathname === '/api/auth/check') {
     handleAuthCheck(req, res);
+    return;
+  }
+  if (url.pathname === '/api/auth/config') {
+    handleAuthConfig(req, res);
+    return;
+  }
+  if (url.pathname === '/api/auth/register') {
+    handleAuthRegister(req, res);
+    return;
+  }
+  if (url.pathname === '/api/auth/google') {
+    handleAuthGoogle(req, res);
     return;
   }
   if (url.pathname === '/api/auth/logout') {
@@ -1188,6 +1503,11 @@ function signalDocumentId(signal) {
   return String(signal?.id || '').replace(/\//g, '_').slice(0, 240);
 }
 
+function ownedSignalDocumentId(ownerId, signalId) {
+  const owner = String(ownerId || '').replace(/\//g, '_').slice(0, 80);
+  return `${owner}__${String(signalId || '').replace(/\//g, '_')}`.slice(0, 400);
+}
+
 function deliveryDocumentId(deliveryId) {
   const normalized = String(deliveryId || '').trim();
   if (!normalized) return '';
@@ -1325,7 +1645,11 @@ async function handleTradeSignals(req, res, url) {
     const batch = db.batch();
     for (const input of incoming) {
       const signal = normalizeTradeSignal(input);
-      batch.set(collection.doc(signal.id), {
+      // The browser builds signal ids as kind:strategy:time, so two accounts
+      // watching the same chart send the same id. Key the document by owner
+      // too, or each sync overwrites the other account's signal (ownerId
+      // included) and only the last account gets its TP/SL notifications.
+      batch.set(collection.doc(ownedSignalDocumentId(auth.user.id, signal.id)), {
         ...signal,
         ownerId: auth.user.id,
         owner: auth.user.username,
@@ -1362,6 +1686,21 @@ function normalizeIndicatorCandles(input) {
   });
 }
 
+// Optional real H4 / H1 / M15 candles for the trend indicator.
+function normalizeTrendFrames(input) {
+  const frames = {};
+  if (!input || typeof input !== 'object') return frames;
+  for (const name of ['4h', '1h', '15m']) {
+    if (!Array.isArray(input[name]) || !input[name].length) continue;
+    try {
+      frames[name] = normalizeIndicatorCandles(input[name].slice(-600));
+    } catch (error) {
+      // Bad frame: fall back to candles built from the chart's own.
+    }
+  }
+  return frames;
+}
+
 async function handleIndicatorCompute(req, res) {
   if (req.method !== 'POST') {
     sendJson(res, 405, { ok: false, error: 'Method not allowed' });
@@ -1383,6 +1722,10 @@ async function handleIndicatorCompute(req, res) {
       hideProbabilitySignals: payload.hideProbabilitySignals === true,
       hideAddSignals: payload.hideAddSignals === true,
       hideDiamondSignals: payload.hideDiamondSignals === true,
+      rt: payload.rt && typeof payload.rt === 'object' ? payload.rt : {},
+      trend: payload.trend && typeof payload.trend === 'object' ? payload.trend : {},
+      trendFrames: normalizeTrendFrames(payload.trendFrames),
+      interval,
     });
     sendJson(res, 200, { ok: true, levels, indicators });
   } catch (error) {
@@ -1545,12 +1888,8 @@ function priceStreamKey(symbol, token = '') {
 
 function tradingViewSymbol(symbol) {
   const normalized = String(symbol || 'XAUUSD').trim().toUpperCase().replace('/', '');
-  if (normalized === 'XAUUSD' || normalized === 'GOLD') return 'OANDA:XAUUSD';
-  if (normalized === 'XAGUSD' || normalized === 'SILVER') return 'OANDA:XAGUSD';
-  if (normalized === 'USOIL' || normalized === 'WTI') return 'OANDA:WTICOUSD';
-  if (normalized === 'UKOIL' || normalized === 'BRENT') return 'OANDA:BCOUSD';
-  if (normalized === 'BTCUSD' || normalized === 'BTCUSDT') return 'BINANCE:BTCUSDT';
-  if (normalized === 'ETHUSD' || normalized === 'ETHUSDT') return 'BINANCE:ETHUSDT';
+  const known = symbolCatalog.find(normalized);
+  if (known) return known.tv;
   return normalized.includes(':') ? normalized : `FX_IDC:${normalized}`;
 }
 
@@ -1967,9 +2306,16 @@ function serveFile(res, pathname) {
     send(res, 403, 'Forbidden');
     return;
   }
+  // Only serve the frontend's own static asset types, and never dotfiles or
+  // dot-folders (.git, .env.production...), backups (app.js.bak-codex) or
+  // node_modules: anything else in the deploy folder stays private.
+  const extension = path.extname(lowerName);
+  const segments = relativePath.split(path.sep);
   if (
-    blockedFileNames.has(lowerName)
-    || lowerName.endsWith('.bak')
+    !servableExtensions.has(extension)
+    || segments.some((segment) => segment.startsWith('.') || segment === 'node_modules')
+    || lowerName.includes('.bak')
+    || blockedFileNames.has(lowerName)
     || lowerName.endsWith('.config.json')
     || lowerName.endsWith('.store.json')
     || lowerName.endsWith('.pine')
@@ -1991,7 +2337,20 @@ function serveFile(res, pathname) {
   });
 }
 
-const server = http.createServer(async (req, res) => {
+const server = http.createServer((req, res) => {
+  // A bad Host header or a malformed %-escape (e.g. GET /%E0%A4%A) throws.
+  // Uncaught, that rejection would crash the whole Node process.
+  handleRequest(req, res).catch((error) => {
+    console.warn(`Request failed for ${String(req.url || '').slice(0, 200)}: ${error.message}`);
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
+    send(res, error instanceof URIError || error instanceof TypeError ? 400 : 500, 'Bad request');
+  });
+});
+
+async function handleRequest(req, res) {
   const url = new URL(req.url, `http://${req.headers.host || `${host}:${port}`}`);
 
   if (req.method === 'OPTIONS') {
@@ -2103,10 +2462,16 @@ const server = http.createServer(async (req, res) => {
   }
 
   serveFile(res, decodeURIComponent(url.pathname));
-});
+}
 
 server.on('upgrade', (req, socket) => {
-  const url = new URL(req.url, `http://${req.headers.host || `${host}:${port}`}`);
+  let url;
+  try {
+    url = new URL(req.url, `http://${req.headers.host || `${host}:${port}`}`);
+  } catch (error) {
+    socket.destroy();
+    return;
+  }
   if (url.pathname !== '/api/ws/price') {
     socket.destroy();
     return;

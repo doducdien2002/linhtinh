@@ -9,3 +9,4 @@ devices.store.json
 node_modules/
 .npm-cache/
 firebase.service-account.json
+local-firestore.store.json
