@@ -2224,6 +2224,29 @@ async function sendDailySummaryIfDue() {
   }
 }
 
+// Keep-alive: Render's free plan puts the service to sleep after ~15 minutes
+// with no incoming request, which would stop the signal scanner, Telegram and
+// phone notifications. Every 10 minutes the server calls its own public URL
+// (RENDER_EXTERNAL_URL, set by Render; or KEEPALIVE_URL) so it stays awake.
+// Not started when neither is set, e.g. on a local machine.
+const keepAliveIntervalMs = 10 * 60 * 1000;
+
+function startKeepAlive() {
+  const base = String(process.env.KEEPALIVE_URL || process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//.test(base) || process.env.KEEPALIVE_DISABLED === '1') return;
+  const target = `${base}/api/health`;
+  const ping = async () => {
+    try {
+      const response = await fetch(target, { headers: { 'User-Agent': 'KIMCHIVANG-keepalive' } });
+      if (!response.ok) console.warn(`Keep-alive ${target} returned ${response.status}`);
+    } catch (error) {
+      console.warn(`Keep-alive failed: ${error.message}`);
+    }
+  };
+  setInterval(ping, keepAliveIntervalMs);
+  console.log(`Keep-alive: calling ${target} every 10 minutes.`);
+}
+
 async function signalAlertRecipients(db) {
   const snapshot = await db.collection(signalAlertPrefsCollectionName).where('enabled', '==', true).get();
   if (snapshot.empty) return [];
@@ -2998,6 +3021,11 @@ async function handleRequest(req, res) {
     return;
   }
 
+  if (url.pathname === '/api/health') {
+    sendJson(res, 200, { ok: true, time: nowIso() });
+    return;
+  }
+
   if (url.pathname === '/api/alerts/signals') {
     handleSignalAlertPrefs(req, res);
     return;
@@ -3152,4 +3180,5 @@ server.listen(port, host, () => {
   ensureWebPushKeys();
   setInterval(scanForNewSignal, 5000);
   setInterval(sendDailySummaryIfDue, 30000);
+  startKeepAlive();
 });
