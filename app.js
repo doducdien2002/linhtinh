@@ -221,6 +221,7 @@ let suppressNextSignalSend = false;
 let drawingTools = null;
 let rtLayer = null;
 let trendLayer = null;
+let smcLayer = null;
 let extremesLayer = null;
 let lastPriceLayer = null;
 let trendFrames = {};
@@ -682,6 +683,8 @@ const VIP_LOCKED_SELECTORS = [
   '#trendSettingsButton',
   '#rtToggleButton',
   '#rtSettingsButton',
+  '#smcToggleButton',
+  '#smcSettingsButton',
   '#buySellToggleButton',
   '#signalToggleButton',
   '#pushNotificationButton',
@@ -711,9 +714,9 @@ function applyTierLocks() {
       else node.removeAttribute('data-vip-lock');
     });
   }
-  // Without the course the Học button stays visible as a locked teaser.
+  // Members open the free lessons; for guests the Học button is a locked teaser.
   const learnButton = document.querySelector('#learnButton');
-  if (learnButton && !authState.user?.courseAccess) {
+  if (learnButton && !(authState.user && authState.sessionId)) {
     learnButton.hidden = false;
     learnButton.classList.add('vip-locked');
     learnButton.setAttribute('data-vip-lock', '');
@@ -744,7 +747,7 @@ function openVipModal() {
   const note = modal.querySelector('#vipModalNote');
   const name = authState.user?.displayName || authState.user?.username || '';
   if (tier === 'guest') {
-    lead.textContent = 'Bạn đang xem ở chế độ khách: chỉ có biểu đồ giá chạy trực tiếp. Đăng nhập rồi lên VIP để mở toàn bộ công cụ.';
+    lead.textContent = 'Bạn đang xem ở chế độ khách: chỉ có biểu đồ giá chạy trực tiếp. Đăng nhập để học các bài miễn phí, lên VIP để mở toàn bộ công cụ và khóa học.';
     primary.textContent = 'Đăng nhập / Đăng ký';
     primary.dataset.vipAction = 'login';
     note.textContent = '';
@@ -811,7 +814,6 @@ function syncAuthUi() {
   if (el.logout) el.logout.textContent = loggedIn ? 'Thoát' : 'Đăng nhập';
   el.logout?.classList.toggle('login-cta', !loggedIn);
   el.adminButton?.classList.toggle('hidden', authState.user?.role !== 'admin');
-  // The Học button only shows for accounts granted the course.
   window.CraziiLearn?.setUser(loggedIn ? authState.user : null);
   if (el.pushNotificationButton) el.pushNotificationButton.disabled = !loggedIn;
   applyTierLocks();
@@ -1728,6 +1730,17 @@ function updatePaneTitles(indicators) {
 
 let indicatorComputeRequestId = 0;
 
+async function fetchRtProfiles({ symbol, interval }, zones) {
+  const response = await fetch('/api/indicators/rt-profile', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ symbol, interval, zones: zones.map(({ time, top, bottom }) => ({ time, top, bottom })) }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.ok) throw new Error(data.error || `Server returned ${response.status}`);
+  return data.profiles;
+}
+
 async function fetchServerIndicators(candles, dailyCandles) {
   const response = await fetch('/api/indicators/compute', {
     method: 'POST',
@@ -1743,6 +1756,7 @@ async function fetchServerIndicators(candles, dailyCandles) {
       rt: window.CraziiRt ? window.CraziiRt.serverOptions() : undefined,
       trend: window.CraziiTrend ? window.CraziiTrend.serverOptions() : undefined,
       trendFrames,
+      smc: window.CraziiSmc ? window.CraziiSmc.serverOptions() : undefined,
     }),
   });
   const data = await response.json().catch(() => ({}));
@@ -1771,6 +1785,7 @@ function renderPlainChart(candles, shouldFit = false) {
   markerLayer?.replaceChildren();
   rtLayer?.setZones([]);
   trendLayer?.setData(null);
+  smcLayer?.setData(null);
   if (shouldFit) chart.timeScale().fitContent();
   el.status.textContent = '';
   window.CraziiAlerts?.redraw();
@@ -1832,8 +1847,9 @@ async function renderComputed(candles, dailyCandles, shouldFit = false) {
   }
 
   setMarkers(indicators.markers);
-  rtLayer?.setZones(indicators.rtZones || []);
+  rtLayer?.setZones(indicators.rtZones || [], { symbol: el.symbol.value.trim().toUpperCase(), interval: el.interval.value });
   trendLayer?.setData(indicators.trend);
+  smcLayer?.setData(indicators.smc);
   updatePaneTitles(indicators);
   updateAnalysis(levels, indicators);
   renderSignalNotice(candles, (indicators.markers || []).filter(isShownSignal), levels);
@@ -1933,6 +1949,8 @@ function initChart() {
   rtLayer = null;
   trendLayer?.destroy();
   trendLayer = null;
+  smcLayer?.destroy();
+  smcLayer = null;
   extremesLayer?.destroy();
   extremesLayer = null;
   lastPriceLayer?.destroy();
@@ -2026,7 +2044,10 @@ function initChart() {
     });
   }
   if (window.CraziiRt) {
-    rtLayer = window.CraziiRt.createLayer({ chart, series: candleSeries });
+    rtLayer = window.CraziiRt.createLayer({ chart, series: candleSeries, fetchProfiles: fetchRtProfiles });
+  }
+  if (window.CraziiSmc) {
+    smcLayer = window.CraziiSmc.createLayer({ chart, series: candleSeries });
   }
   if (window.CraziiTrend) {
     trendLayer = window.CraziiTrend.createLayer({ chart, series: candleSeries, formatPrice, host: el.chartFrame });
@@ -2473,6 +2494,10 @@ async function checkTelegramSignalPrice(price) {
         const hitSl = signal.isBuy ? currentPrice <= Number(signal.sl) : currentPrice >= Number(signal.sl);
         if (hitSl) {
           const isBreakEven = signal.breakEvenMoved && Math.abs(Number(signal.sl) - Number(signal.entry)) < 0.000001;
+          // Announce it before closing: once closed here, the server skips it.
+          // The server uses the same delivery id, so it is never sent twice.
+          const sent = await notifyTelegramTradeResult(signal, isBreakEven ? 'BE' : 'SL', currentPrice);
+          if (!sent) continue;
           signal.closed = true;
           signal.closedAt = Date.now();
           signal.closeResult = isBreakEven ? 'BE' : 'SL';
@@ -3822,6 +3847,14 @@ window.CraziiRt?.mountControls({
   panelHost: document.body,
 });
 window.CraziiRt?.onChange((settings, needsRecompute) => {
+  if (needsRecompute && currentCandles?.length) renderComputed(currentCandles, currentDailyCandles);
+});
+window.CraziiSmc?.mountControls({
+  buttonEl: document.querySelector('#smcToggleButton'),
+  settingsEl: document.querySelector('#smcSettingsButton'),
+  panelHost: document.body,
+});
+window.CraziiSmc?.onChange((settings, needsRecompute) => {
   if (needsRecompute && currentCandles?.length) renderComputed(currentCandles, currentDailyCandles);
 });
 window.CraziiTrend?.mountControls({

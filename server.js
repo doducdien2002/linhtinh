@@ -3,7 +3,12 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { tv } = require('tradingview-api-adapter');
-const { computeLevels, computeIndicators } = require('./indicator-engine');
+const { computeLevels, computeSessionLevels, computeIndicators } = require('./indicator-engine');
+const { createProfileService } = require('./volume-profile');
+const {
+  advanceSignal, mergeSignalProgress, monitorStart, normalizeTpHits, signalResultPips,
+} = require('./signal-outcome');
+const { lessonsFor, canHearAudio } = require('./learn-access');
 const symbolCatalog = require('./symbol-catalog');
 
 const root = __dirname;
@@ -48,7 +53,6 @@ const deviceWriteIntervalMs = Number(process.env.DEVICE_WRITE_INTERVAL_MS || 300
 const realtimePricePollMs = Math.max(Number(process.env.REALTIME_PRICE_POLL_MS || 60_000), 2_000);
 const priceCacheTtlMs = Math.max(Number(process.env.PRICE_CACHE_TTL_MS || realtimePricePollMs - 1000), 5_000);
 const signalMonitorIntervalMs = Math.max(Number(process.env.SIGNAL_MONITOR_MS || 60_000), 10_000);
-const telegramTpOrder = ['TP1', 'TP2', 'TP3'];
 const signalNumberTimeZone = process.env.SIGNAL_NUMBER_TIME_ZONE || 'Asia/Ho_Chi_Minh';
 const signalNumberScope = process.env.SIGNAL_NUMBER_SCOPE || 'global';
 const apiLimitCooldownMs = Math.max(Number(process.env.TWELVEDATA_LIMIT_COOLDOWN_MS || 60 * 60_000), 60_000);
@@ -66,6 +70,10 @@ const blockedFileNames = new Set([
   'server.js',
   'local-firestore.js',
   'indicator-engine.js',
+  'smc-engine.js',
+  'volume-profile.js',
+  'signal-outcome.js',
+  'learn-access.js',
   'package.json',
   'package-lock.json',
   '.env',
@@ -109,6 +117,7 @@ function securityHeaders(type) {
       "script-src 'self' https://cdn.jsdelivr.net https://accounts.google.com/gsi/client",
       "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
       "img-src 'self' data: https://*.googleusercontent.com",
+      "media-src 'self' blob:",
       "frame-src https://accounts.google.com/gsi/ https://www.youtube-nocookie.com",
       "connect-src 'self' https://api.telegram.org wss://stream.binance.com:9443 wss://ws.twelvedata.com https://accounts.google.com/gsi/",
       "frame-ancestors 'none'",
@@ -445,9 +454,21 @@ function vipRequiredError() {
   return sessionError(403, 'Tính năng dành cho thành viên VIP.', 'vip_required');
 }
 
-// The learning area (Học) is for VIP members and accounts granted the course.
+// The whole course is for VIP members and accounts granted it; every other
+// signed-in member can open the free lessons (see learn-access.js).
 function hasCourseAccess(user) {
   return hasVip(user) || user?.courseAccess === true;
+}
+
+// lessons.json is read once and again only when the file changes.
+let lessonsCache = { mtimeMs: 0, data: null };
+async function loadLessons() {
+  const file = path.join(root, 'learn', 'lessons.json');
+  const { mtimeMs } = await fs.promises.stat(file);
+  if (!lessonsCache.data || lessonsCache.mtimeMs !== mtimeMs) {
+    lessonsCache = { mtimeMs, data: JSON.parse(await fs.promises.readFile(file, 'utf8')) };
+  }
+  return lessonsCache.data;
 }
 
 function sanitizeUser(user, includeAdminFields = false) {
@@ -1739,7 +1760,7 @@ function normalizeTradeSignal(input) {
     tp1,
     tp2,
     tp3,
-    tpHits: normalizeSignalTpHits(signal.tpHits),
+    tpHits: normalizeTpHits(signal.tpHits),
     breakEvenMoved: Boolean(signal.breakEvenMoved),
     closed: Boolean(signal.closed),
     closedAt: signal.closedAt || null,
@@ -1785,13 +1806,15 @@ async function handleTradeSignals(req, res, url) {
     const collection = db.collection(telegramSignalsCollectionName);
     const batch = db.batch();
     for (const input of incoming) {
-      const signal = normalizeTradeSignal(input);
+      const normalized = normalizeTradeSignal(input);
       // The browser builds signal ids as kind:strategy:time, so two accounts
       // watching the same chart send the same id. Key the document by owner
       // too, or each sync overwrites the other account's signal (ownerId
       // included) and only the last account gets its TP/SL notifications.
-      batch.set(collection.doc(ownedSignalDocumentId(auth.user.id, signal.id)), {
-        ...signal,
+      const reference = collection.doc(ownedSignalDocumentId(auth.user.id, normalized.id));
+      const saved = await reference.get();
+      batch.set(reference, {
+        ...mergeSignalProgress(saved.exists ? saved.data() : null, normalized),
         ownerId: auth.user.id,
         owner: auth.user.username,
         updatedAt: syncedAt,
@@ -1842,6 +1865,33 @@ function normalizeTrendFrames(input) {
   return frames;
 }
 
+// Volume profile + POC of the RT candles the chart shows.
+const rtProfiles = createProfileService((symbol, frame, limit) => fetchTradingViewHistory(symbol, frame, limit));
+
+async function handleRtProfile(req, res) {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { ok: false, error: 'Method not allowed' });
+    return;
+  }
+  try {
+    const payload = await readJsonBody(req);
+    const symbol = String(payload.symbol || '').trim().toUpperCase();
+    if (!/^[A-Z0-9:._!/-]{1,40}$/.test(symbol)) throw sessionError(400, 'Mã không hợp lệ.');
+    const zones = (Array.isArray(payload.zones) ? payload.zones : []).slice(0, 40).map((zone) => ({
+      time: Number(zone?.time),
+      top: Number(zone?.top),
+      bottom: Number(zone?.bottom),
+    }));
+    if (!zones.every((zone) => [zone.time, zone.top, zone.bottom].every(Number.isFinite))) {
+      throw sessionError(400, 'Ô RT không hợp lệ.');
+    }
+    const profiles = await rtProfiles(symbol, String(payload.interval || ''), zones);
+    sendJson(res, 200, { ok: true, profiles });
+  } catch (error) {
+    sendJson(res, error.status || 400, { ok: false, error: error.message || 'Volume profile unavailable' });
+  }
+}
+
 async function handleIndicatorCompute(req, res) {
   if (req.method !== 'POST') {
     sendJson(res, 405, { ok: false, error: 'Method not allowed' });
@@ -1866,6 +1916,8 @@ async function handleIndicatorCompute(req, res) {
       rt: payload.rt && typeof payload.rt === 'object' ? payload.rt : {},
       trend: payload.trend && typeof payload.trend === 'object' ? payload.trend : {},
       trendFrames: normalizeTrendFrames(payload.trendFrames),
+      levelsAt: computeSessionLevels(candles, dailyCandles, interval, opOffset),
+      smc: payload.smc && typeof payload.smc === 'object' ? payload.smc : {},
       interval,
     });
     sendJson(res, 200, { ok: true, levels, indicators });
@@ -2130,18 +2182,14 @@ async function postSignalToTelegram(db, marker, isBuy, entry) {
 }
 
 // Daily summary on Telegram, sent at 23:55-23:59 Vietnam time for that day's
-// signals (numbers restart from 1 the next day). A signal counts the pips of
-// the highest TP it reached; one stopped out before TP1 counts the SL. 1 giá
-// = 10 pip, like the TP/SL messages.
+// signals (numbers restart from 1 the next day). Pips follow signalResultPips:
+// a third closed at each TP, the rest at the entry after TP1. 1 giá = 10 pip,
+// like the TP/SL messages.
 let dailySummaryRunning = false;
 
-function signalPips(signal, level) {
-  const move = signal.isBuy ? Number(level) - Number(signal.entry) : Number(signal.entry) - Number(level);
-  return Math.round(move * 10);
-}
-
 function formatPips(pips) {
-  return `${pips > 0 ? '+' : ''}${pips} pip`;
+  const rounded = Math.round(pips);
+  return `${rounded > 0 ? '+' : ''}${rounded || 0} pip`;
 }
 
 async function buildDailySummary(db, dateKey) {
@@ -2162,21 +2210,19 @@ async function buildDailySummary(db, dateKey) {
   let losses = 0;
   let running = 0;
   const lines = signals.map((signal) => {
-    const hits = normalizeSignalTpHits(signal.tpHits);
+    const hits = normalizeTpHits(signal.tpHits);
     const best = hits.at(-1);
     const side = signal.isBuy || signal.side === 'BUY' ? 'BUY' : 'SELL';
     signal.isBuy = side === 'BUY';
+    const pips = signalResultPips(signal);
+    total += pips;
     if (best) {
-      const pips = signalPips(signal, signal[best.toLowerCase()]);
-      total += pips;
       wins += 1;
       // Highest TP reached; a trade that came back after a TP is still a win.
-      const note = signal.closed ? '' : ' (đang chạy)';
+      const note = !signal.closed ? ' (đang chạy)' : signal.closeResult === 'BE' ? ' (phần còn lại hòa vốn)' : '';
       return `Kèo ${signal.number} · ${side} · ✅ ${best} · ${formatPips(pips)}${note}`;
     }
     if (signal.closed && signal.closeResult === 'SL') {
-      const pips = signalPips(signal, signal.originalSl ?? signal.sl);
-      total += pips;
       losses += 1;
       return `Kèo ${signal.number} · ${side} · ❌ SL · ${formatPips(pips)}`;
     }
@@ -2192,6 +2238,7 @@ async function buildDailySummary(db, dateKey) {
     '',
     `Tổng: ${signals.length} kèo · ${wins} thắng · ${losses} thua${running ? ` · ${running} đang chạy` : ''}`,
     `Tổng pip: ${formatPips(total)}`,
+    'Cách tính: chốt 1/3 ở mỗi TP, sau TP1 dời SL về entry, chưa trừ spread.',
   ].join('\n');
 }
 
@@ -2281,7 +2328,11 @@ async function scanForNewSignal() {
     lastSignalScanBucket = bucket;
 
     const levels = computeLevels(closed, daily, SIGNAL_SCAN_INTERVAL, 0);
-    const { markers } = computeIndicators(closed, levels, { interval: SIGNAL_SCAN_INTERVAL, hideDiamondSignals: true });
+    const { markers } = computeIndicators(closed, levels, {
+      interval: SIGNAL_SCAN_INTERVAL,
+      hideDiamondSignals: true,
+      levelsAt: computeSessionLevels(closed, daily, SIGNAL_SCAN_INTERVAL, 0),
+    });
     const marker = [...markers].reverse().find((item) => (
       (testMode || item.index === closed.length - 1)
       && item.grade === 'A'
@@ -2740,28 +2791,6 @@ function formatServerTradeUpdate(signal, result, price) {
   ].join('\n');
 }
 
-function normalizeSignalTpHits(tpHits) {
-  const hitNames = new Set(
-    (Array.isArray(tpHits) ? tpHits : [])
-      .map((item) => String(item || '').toUpperCase())
-      .filter((item) => telegramTpOrder.includes(item)),
-  );
-  const orderedHits = [];
-  for (const name of telegramTpOrder) {
-    if (!hitNames.has(name)) break;
-    orderedHits.push(name);
-  }
-  return orderedHits;
-}
-
-function nextPendingSignalTarget(signal, tpHits) {
-  const nextName = telegramTpOrder[tpHits.length];
-  if (!nextName) return null;
-  const key = nextName.toLowerCase();
-  const price = Number(signal[key]);
-  return Number.isFinite(price) ? { key, name: nextName, price } : null;
-}
-
 async function notifySignalOwner(signal, result, price, deliveryId) {
   const message = formatServerTradeUpdate(signal, result, price);
   try {
@@ -2770,6 +2799,24 @@ async function notifySignalOwner(signal, result, price, deliveryId) {
     console.warn('Signal notification failed for ' + signal.ownerId + ': ' + error.message);
   }
 }
+
+// 1-minute candles since `from`, so a wick between two checks is not missed.
+// Same feed as the signals. If it is down, the last known price is used and the
+// candles are caught up on the next check.
+async function fetchMonitorBars(symbol, from) {
+  const minutes = Math.ceil((Date.now() / 1000 - from) / 60) + 5;
+  try {
+    const bars = await fetchTradingViewHistory(symbol, '1m', Math.min(Math.max(minutes, 10), 5000));
+    if (bars.length) return { bars, complete: true };
+    throw new Error('no candles');
+  } catch (error) {
+    console.warn(`Signal monitor candles for ${symbol}: ${error.message}`);
+    const price = await fetchSignalPrice(symbol);
+    const time = Math.floor(Date.now() / 60000) * 60;
+    return { bars: [{ time, high: price, low: price, close: price }], complete: false };
+  }
+}
+
 async function monitorTradeSignals() {
   if (signalMonitorRunning) return;
   const db = getFirestore();
@@ -2777,54 +2824,30 @@ async function monitorTradeSignals() {
   signalMonitorRunning = true;
   try {
     const snapshot = await db.collection(telegramSignalsCollectionName).where('closed', '==', false).get();
-    const docs = snapshot.docs.map((document) => ({
-      signal: document.data(),
-      set: (updates) => document.ref.set(updates, { merge: true }),
-    }));
-    const prices = new Map();
-    for (const document of docs) {
-      const signal = document.signal;
-      if (!prices.has(signal.symbol)) {
-        try {
-          prices.set(signal.symbol, await fetchSignalPrice(signal.symbol));
-        } catch (error) {
-          console.warn(`Signal monitor price error for ${signal.symbol}: ${error.message}`);
-          prices.set(signal.symbol, null);
-        }
-      }
-      const price = prices.get(signal.symbol);
-      if (!Number.isFinite(price)) continue;
-
-      const updates = { lastPrice: price, checkedAt: nowIso(), updatedAt: nowIso() };
-      const tpHits = normalizeSignalTpHits(signal.tpHits);
-      const isBuy = signal.isBuy === true || signal.side === 'BUY';
-      const hitSl = isBuy ? price <= Number(signal.sl) : price >= Number(signal.sl);
-      if (hitSl) {
-        const result = signal.breakEvenMoved && Math.abs(Number(signal.sl) - Number(signal.entry)) < 0.000001 ? 'BE' : 'SL';
-        await notifySignalOwner(signal, result, price, 'result:' + signal.id + ':' + result);
-        Object.assign(updates, { closed: true, closedAt: Date.now(), closeResult: result, tpHits });
-        await document.set(updates);
+    const bySymbol = new Map();
+    for (const document of snapshot.docs) {
+      const item = { reference: document.ref, signal: document.data() };
+      if (!bySymbol.has(item.signal.symbol)) bySymbol.set(item.signal.symbol, []);
+      bySymbol.get(item.signal.symbol).push(item);
+    }
+    for (const [symbol, items] of bySymbol) {
+      let feed;
+      try {
+        feed = await fetchMonitorBars(symbol, Math.min(...items.map(({ signal }) => monitorStart(signal))));
+      } catch (error) {
+        console.warn(`Signal monitor price error for ${symbol}: ${error.message}`);
         continue;
       }
-
-      const target = nextPendingSignalTarget(signal, tpHits);
-      if (target) {
-        const hitTarget = isBuy ? price >= target.price : price <= target.price;
-        if (hitTarget) {
-          await notifySignalOwner(signal, target.name, price, 'result:' + signal.id + ':' + target.name);
-          tpHits.push(target.name);
+      for (const { reference, signal } of items) {
+        const { updates, events } = advanceSignal(signal, feed.bars);
+        if (!feed.complete) updates.monitorBar = monitorStart(signal);
+        for (const { result, price } of events) {
+          await notifySignalOwner(signal, result, price, 'result:' + signal.id + ':' + result);
         }
-        if (hitTarget && target.name === 'TP1') {
-          updates.originalSl = Number.isFinite(Number(signal.originalSl)) ? Number(signal.originalSl) : Number(signal.sl);
-          updates.sl = Number(signal.entry);
-          updates.breakEvenMoved = true;
-          signal.sl = updates.sl;
-          signal.breakEvenMoved = true;
-        }
-        if (hitTarget && target.name === 'TP3') Object.assign(updates, { closed: true, closedAt: Date.now(), closeResult: target.name });
+        await reference.set({
+          ...updates, lastPrice: feed.bars.at(-1).close, checkedAt: nowIso(), updatedAt: nowIso(),
+        }, { merge: true });
       }
-      updates.tpHits = tpHits;
-      await document.set(updates);
     }
   } catch (error) {
     console.error(`Signal monitor error: ${error.message}`);
@@ -3069,7 +3092,7 @@ async function handleRequest(req, res) {
       sendJson(res, 429, { ok: false, error: 'Quá nhiều yêu cầu, thử lại sau ít phút hoặc đăng nhập.', reason: 'guest_rate_limited' });
       return;
     }
-  } else if (url.pathname === '/api/learn/lessons' || url.pathname === '/api/indicators/compute') {
+  } else if (url.pathname.startsWith('/api/learn/') || url.pathname.startsWith('/api/indicators/')) {
     auth = await requireAuthenticatedRequest(req, res);
     if (!auth) return;
   }
@@ -3102,17 +3125,40 @@ async function handleRequest(req, res) {
   }
 
   if (url.pathname === '/api/learn/lessons') {
-    if (!hasCourseAccess(auth.user)) {
-      sendJson(res, 403, { ok: false, error: 'Tài khoản chưa được cấp khóa học. Liên hệ admin.', reason: 'no_course' });
-      return;
-    }
-    fs.readFile(path.join(root, 'learn', 'lessons.json'), 'utf8', (error, text) => {
-      if (error) {
-        sendJson(res, 500, { ok: false, error: 'Chưa có nội dung bài học.' });
-        return;
-      }
+    try {
+      const text = JSON.stringify(lessonsFor(await loadLessons(), hasCourseAccess(auth.user)));
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(text);
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: 'Chưa có nội dung bài học.' });
+    }
+    return;
+  }
+
+  // Recorded narration: open to the same accounts as the lesson it belongs to.
+  if (url.pathname === '/api/learn/audio') {
+    const id = url.searchParams.get('id') || '';
+    if (!/^[a-f0-9]{12}$/.test(id)) {
+      sendJson(res, 400, { ok: false, error: 'Mã âm thanh không hợp lệ.' });
+      return;
+    }
+    const allowed = await loadLessons()
+      .then((data) => canHearAudio(data, hasCourseAccess(auth.user), id))
+      .catch(() => false);
+    if (!allowed) {
+      sendJson(res, 403, { ok: false, error: 'Bài này dành cho thành viên VIP.', reason: 'no_course' });
+      return;
+    }
+    fs.readFile(path.join(root, 'learn', 'audio', `${id}.mp3`), (error, data) => {
+      if (error) {
+        sendJson(res, 404, { ok: false, error: 'Chưa có file giọng đọc.' });
+        return;
+      }
+      const headers = securityHeaders('audio/mpeg');
+      // The id is a hash of the text, so a recording never changes.
+      headers['Cache-Control'] = 'private, max-age=604800';
+      res.writeHead(200, headers);
+      res.end(data);
     });
     return;
   }
@@ -3131,12 +3177,13 @@ async function handleRequest(req, res) {
     return;
   }
 
-  if (url.pathname === '/api/indicators/compute') {
+  if (url.pathname === '/api/indicators/compute' || url.pathname === '/api/indicators/rt-profile') {
     if (!hasVip(auth.user)) {
       sendJson(res, 403, { ok: false, error: 'Tín hiệu, RT và xu hướng dành cho thành viên VIP.', reason: 'vip_required' });
       return;
     }
-    handleIndicatorCompute(req, res);
+    if (url.pathname === '/api/indicators/rt-profile') handleRtProfile(req, res);
+    else handleIndicatorCompute(req, res);
     return;
   }
 

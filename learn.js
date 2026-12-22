@@ -1,6 +1,7 @@
 // Learning area ("Học"): lesson list, lesson pages with an animated chart
 // video, checklist, and a "guess the trade" quiz. Lessons come from
-// /api/learn/lessons, which only answers accounts granted the course.
+// /api/learn/lessons; without the course only the free lessons come in full,
+// the others arrive as a title row with `locked: true`.
 (function () {
   'use strict';
 
@@ -61,6 +62,7 @@
   }
 
   function lessonStatus(lesson) {
+    if (lesson.locked) return { key: 'locked', label: '🔒 VIP' };
     const p = lessonProgress(lesson);
     const checked = (p.checks || []).filter(Boolean).length;
     const total = lesson.checklist.length;
@@ -573,6 +575,43 @@
       this.voice = voices[0] || null;
       return this.voice;
     },
+    // A step with a recording plays it; the device voice is the fallback.
+    canSay(step) {
+      return Boolean(step.audio) || Boolean(this.voice);
+    },
+    sayStep(step, rate, onEnd) {
+      this.stop();
+      if (!step.audio) return this.say(step.text, onEnd);
+      const token = {};
+      this.current = token;
+      const fallback = () => {
+        if (this.current !== token) return;
+        if (!this.voice || !this.say(step.text, onEnd)) onEnd();
+      };
+      this.load(step.audio).then((src) => {
+        if (this.current !== token) return;
+        const audio = this.player;
+        audio.onended = () => { if (this.current === token) onEnd(); };
+        audio.onerror = fallback;
+        audio.src = src;
+        audio.playbackRate = rate;
+        audio.play().catch(fallback);
+      }).catch(fallback);
+      return true;
+    },
+    player: new Audio(),
+    clips: new Map(),
+    load(id) {
+      if (!this.clips.has(id)) {
+        const clip = window.fetch(`/api/learn/audio?id=${id}`).then(async (res) => {
+          if (!res.ok) throw new Error(`audio ${res.status}`);
+          return URL.createObjectURL(await res.blob());
+        });
+        clip.catch(() => this.clips.delete(id));
+        this.clips.set(id, clip);
+      }
+      return this.clips.get(id);
+    },
     say(text, onEnd) {
       if (!this.supported) return false;
       window.speechSynthesis.cancel();
@@ -587,6 +626,8 @@
       return true;
     },
     stop() {
+      this.current = null;
+      this.player.pause();
       if (this.supported) window.speechSynthesis.cancel();
     },
   };
@@ -641,7 +682,7 @@
       return `<button type="button" class="lv-tick" data-step="${n}" style="left:${left.toFixed(2)}%" aria-label="Bước ${n + 1}"></button>`;
     }).join(''));
     const ticks = [...track.querySelectorAll('.lv-tick')];
-    const syncVoiceButton = () => { voiceBtn.hidden = !speech.pickVoice(); };
+    const syncVoiceButton = () => { voiceBtn.hidden = !speech.pickVoice() && !steps.some((s) => s.audio); };
     syncVoiceButton();
     if (speech.supported) window.speechSynthesis.addEventListener?.('voiceschanged', syncVoiceButton);
 
@@ -820,8 +861,9 @@
       p.holdUntil = now + Math.max(readMs / p.speed, stepMarksDuration(n) + 600);
       p.inStep = true;
       p.waitingSpeech = false;
-      if (p.voice && p.playing && speech.voice) {
-        p.waitingSpeech = speech.say(s.text, () => { p.waitingSpeech = false; });
+      if (p.voice && p.playing && speech.canSay(s)) {
+        p.waitingSpeech = speech.sayStep(s, p.speed, () => { p.waitingSpeech = false; });
+        if (steps[n + 1]?.audio) speech.load(steps[n + 1].audio).catch(() => {});
         // Some browsers never fire onend: stop waiting after a generous read time.
         p.speechGuard = now + s.text.length * 110 + 2000;
       }
@@ -885,9 +927,9 @@
       if (p.phase === 'intro' && p.stepIndex < 0) p.phaseStart = now;
       p.playing = true;
       // Re-read the current step when resuming in the middle of it.
-      if (p.inStep && p.stepIndex >= 0 && p.voice && speech.voice) {
+      if (p.inStep && p.stepIndex >= 0 && p.voice && speech.canSay(steps[p.stepIndex])) {
         p.holdUntil = Math.max(p.holdUntil, now + 1200);
-        p.waitingSpeech = speech.say(steps[p.stepIndex].text, () => { p.waitingSpeech = false; });
+        p.waitingSpeech = speech.sayStep(steps[p.stepIndex], p.speed, () => { p.waitingSpeech = false; });
         p.speechGuard = now + steps[p.stepIndex].text.length * 110 + 2000;
       }
     }
@@ -951,6 +993,7 @@
     track.addEventListener('pointercancel', endDrag);
     speedBtn.addEventListener('click', () => {
       p.speed = p.speed === 1 ? 1.5 : p.speed === 1.5 ? 2 : 1;
+      speech.player.playbackRate = p.speed;
     });
     voiceBtn.addEventListener('click', () => {
       p.voice = !p.voice;
@@ -1066,7 +1109,9 @@
     state.view = 'list';
     const { course, lessons } = state.data;
     const body = $('.learn-body', panel());
-    const next = lessons.find((l) => lessonStatus(l).key !== 'done') || lessons[0];
+    const open = lessons.filter((l) => !l.locked);
+    const limited = open.length < lessons.length;
+    const next = open.find((l) => lessonStatus(l).key !== 'done') || open[0];
     const doneCount = lessons.filter((l) => lessonStatus(l).key === 'done').length;
     $('.learn-title', panel()).textContent = 'Tài liệu học';
     $('.learn-sub', panel()).textContent = `${lessons.length} bài · ${doneCount} xong`;
@@ -1075,6 +1120,8 @@
       <p class="learn-kicker">TÀI LIỆU HỌC · ${lessons.length} BÀI</p>
       <h2 class="learn-h2">${escapeHtml(course.title)}</h2>
       <p class="learn-lead">${escapeHtml(course.subtitle)}</p>
+      ${limited ? `<div class="learn-free"><span>Bạn đang học miễn phí <strong>${open.length}/${lessons.length} bài</strong>. Lên VIP để mở các bài còn lại.</span>
+        <button type="button" data-vip-lock>Mở khóa tất cả</button></div>` : ''}
       <button type="button" class="learn-hero" data-open="${lessons.indexOf(next)}">
         <span class="learn-hero-play">▶</span>
         <span class="learn-hero-text">
@@ -1082,7 +1129,7 @@
           <strong>${escapeHtml(next.title)}</strong>
           <em>Checklist ${(lessonProgress(next).checks || []).filter(Boolean).length}/${next.checklist.length} · ${next.minutes} phút · có video</em>
         </span>
-        <span class="learn-hero-bar"><i style="width:${Math.round(doneCount / lessons.length * 100)}%"></i></span>
+        <span class="learn-hero-bar"><i style="width:${Math.round(doneCount / open.length * 100)}%"></i></span>
       </button>
       <div class="learn-table" role="list">
         <div class="learn-row learn-row-head"><span>#</span><span>BÀI</span><span>KHUNG</span><span>TIẾN ĐỘ</span></div>
@@ -1094,11 +1141,11 @@
           const head = part && (n === 0 || lessons[n - 1].part !== l.part)
             ? `<div class="learn-part"><strong>${escapeHtml(part.title)}</strong><small>${escapeHtml(part.subtitle)}</small><em>${partDone}/${partTotal}</em></div>`
             : '';
-          return `${head}<button type="button" class="learn-row" role="listitem" data-open="${n}">
+          return `${head}<button type="button" class="learn-row${l.locked ? ' locked' : ''}" role="listitem" ${l.locked ? 'data-vip-lock' : `data-open="${n}"`}>
             <span class="learn-no">${String(l.no).padStart(2, '0')}</span>
             <span class="learn-name"><strong>${escapeHtml(l.title)}</strong><small>${escapeHtml(l.subtitle)}</small></span>
             <span class="learn-frames">${escapeHtml(l.frames)}</span>
-            <span class="learn-status ${st.key}">${st.label}</span>
+            <span class="learn-status ${st.key}">${limited && st.key === 'new' ? 'Miễn phí' : st.label}</span>
           </button>`;
         }).join('')}
       </div>
@@ -1109,6 +1156,14 @@
   function youtubeEmbed(url) {
     const match = String(url || '').match(/(?:youtu\.be\/|v=|embed\/|shorts\/)([\w-]{11})/);
     return match ? `https://www.youtube-nocookie.com/embed/${match[1]}` : '';
+  }
+
+  function navButton(index, text) {
+    const lesson = state.data.lessons[index];
+    if (!lesson) return '<span></span>';
+    return lesson.locked
+      ? `<button type="button" data-vip-lock>🔒 ${text(lesson.no)}</button>`
+      : `<button type="button" data-open="${index}">${text(lesson.no)}</button>`;
   }
 
   function renderLesson(index) {
@@ -1173,9 +1228,9 @@
       </section>
 
       <nav class="learn-nav">
-        ${index > 0 ? `<button type="button" data-open="${index - 1}">← Bài ${lessons[index - 1].no}</button>` : '<span></span>'}
+        ${navButton(index - 1, (no) => `← Bài ${no}`)}
         <button type="button" data-learn="list">Danh sách bài</button>
-        ${index < lessons.length - 1 ? `<button type="button" data-open="${index + 1}">Bài ${lessons[index + 1].no} →</button>` : '<span></span>'}
+        ${navButton(index + 1, (no) => `Bài ${no} →`)}
       </nav>`;
     body.scrollTop = 0;
 
@@ -1256,14 +1311,16 @@
   }
 
   function setUser(user) {
-    const changed = (user?.id || '') !== (state.user?.id || '');
+    const changed = (user?.id || '') !== (state.user?.id || '')
+      || Boolean(user?.courseAccess) !== Boolean(state.user?.courseAccess);
     state.user = user || null;
-    const allowed = Boolean(user?.courseAccess);
+    const allowed = Boolean(user);
     document.querySelectorAll('[data-learn-open]').forEach((b) => { b.hidden = !allowed; });
     if (changed || !allowed) {
       state.data = null;
       state.view = 'list';
       if (!allowed) close();
+      else if (panel() && !panel().hidden) open();
     }
   }
 
@@ -1289,8 +1346,11 @@
       if (event.target.closest('[data-learn="close"]')) close();
     });
     document.addEventListener('keydown', (event) => {
+      // The VIP dialog sits on top: Escape closes that one first.
+      const dialog = $('#vipModal');
+      if (dialog && !dialog.classList.contains('hidden')) return;
       if (event.key === 'Escape' && !el.hidden) close();
-    });
+    }, true);
   }
 
   window.CraziiLearn = { open, close, setUser };

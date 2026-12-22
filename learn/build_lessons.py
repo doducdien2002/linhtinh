@@ -5,6 +5,7 @@
 #   python learn/build_lessons.py
 #
 # Edit the texts below (or lessons.json directly) and re-run.
+import hashlib
 import json
 import math
 import os
@@ -865,12 +866,33 @@ PARTS = [
      ['quan-ly-von', 'tinh-lot', 'quan-ly-lenh', 'ky-vong', 'tam-ly', 'tap-luyen', 'quy-trinh']),
     ('Phần 5 · Thực hành', 'Đi trọn từng lệnh từ phân tích đến nhật ký',
      ['vi-du-mua', 'vi-du-ban', 'vi-du-dung-ngoai', 'vi-du-lenh-thua']),
+    ('Phần 6 · Nâng cao', 'Thanh khoản theo phiên, xác nhận và kiểm chứng bằng số liệu',
+     ['quet-phien-a']),
 ]
+
+
+# Bài mở miễn phí cho thành viên chưa có VIP; bài khác chỉ hiện tên và ổ khóa.
+# Muốn đổi thì sửa danh sách này rồi chạy lại file.
+FREE = {
+    'xauusd', 'an-toan-san', 'nen-nhat',      # Phần 1
+    'cau-truc', 'ho-tro-khang-cu',            # Phần 2
+    'dung-kim-chi-vang', 'nhan-chim',         # Phần 3
+    'quan-ly-von', 'tam-ly',                  # Phần 4
+    'vi-du-dung-ngoai',                       # Phần 5
+}
+
+
+def audio_id(text):
+    """Name of a caption's recording: a changed caption never plays old audio."""
+    return hashlib.sha1(text.encode('utf-8')).hexdigest()[:12]
+
 
 def main():
     import lessons_more as more
     import lessons_practice as practice
     import lessons_extra as extra
+    import lessons_advanced as advanced
+    from lessons_details import DETAILS
     built = [
         lesson_structure(), lesson_mtf(), lesson_ema(), lesson_sr(), lesson_rt(),
         lesson_engulf(), lesson_pin(), lesson_three(), lesson_risk(),
@@ -884,8 +906,18 @@ def main():
         extra.lesson_why_gold(), extra.lesson_overnight(), extra.lesson_fib(), extra.lesson_stop_hunt(),
         extra.lesson_head_shoulders(), extra.lesson_flag(), extra.lesson_full_body(), extra.lesson_nosd(),
         extra.lesson_expectancy(), extra.case_buy(), extra.case_sell(), extra.case_skip(), extra.case_loss(),
+        advanced.lesson_asia_sweep(),
     ]
     by_id = {lesson['id']: lesson for lesson in built}
+    for lesson_id, sections in DETAILS.items():
+        by_id[lesson_id]['sections'] += [{'heading': h, 'body': b} for h, b in sections]
+    audio_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'audio')
+    for lesson in built:
+        for s in lesson['video']['steps']:
+            name = audio_id(s['text'])
+            if os.path.exists(os.path.join(audio_dir, name + '.mp3')):
+                s['audio'] = name
+    assert FREE <= set(by_id), f'unknown free lessons: {FREE - set(by_id)}'
     lessons = []
     parts = []
     for title, sub, ids in PARTS:
@@ -893,6 +925,8 @@ def main():
         for lesson_id in ids:
             lesson = by_id.pop(lesson_id)
             lesson['part'] = len(parts) - 1
+            if lesson_id in FREE:
+                lesson['free'] = True
             lessons.append(lesson)
     assert not by_id, f'lessons not in any part: {list(by_id)}'
     for no, lesson in enumerate(lessons, 1):

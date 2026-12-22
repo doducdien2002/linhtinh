@@ -3641,6 +3641,34 @@ body.learn-open { overflow: hidden; }
 .learn-status { font-size: 12px; color: #787b86; }
 .learn-status.doing { color: #f0b90b; }
 .learn-status.done { color: #26a69a; }
+.learn-status.locked { color: #f0b90b; }
+.learn-row.locked .learn-name, .learn-row.locked .learn-no, .learn-row.locked .learn-frames { opacity: 0.5; }
+.learn-free {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border: 1px solid rgba(240, 185, 11, 0.45);
+  border-radius: 8px;
+  color: #b2b5be;
+  font-size: 13px;
+}
+.learn-free strong { color: #fff; }
+.learn-free button {
+  flex: none;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: #f0b90b;
+  color: #131722;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+/* the lesson page covers the screen, so its VIP dialog must sit above it */
+.learn-open .vip-modal { z-index: 2100; }
 .learn-disclaimer { margin-top: 22px; color: #5d606b; font-size: 12px; }
 
 .learn-video, .learn-card {

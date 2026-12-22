@@ -1,3 +1,5 @@
+const { computeSmc } = require('./smc-engine');
+
 const COLORS = {
   background: '#111722',
   text: '#d1d4dc',
@@ -172,6 +174,10 @@ function computeLevels(candles, dailyCandles, interval = '5m', opOffset = 0) {
   const rawOp = quantizePrice(currentDaily?.open || firstOfDay.open);
   const resolvedOpOffset = resolveOpOffset(rawOp, opOffset);
   const op = quantizePrice(rawOp + resolvedOpOffset);
+  return { ...levelsFromOp(op, dailyCandles, chartInterval), price: last.close };
+}
+
+function levelsFromOp(op, dailyCandles, interval) {
   const ktrStep = op * 0.004;
   const ratioLevel = (ratio) => quantizePrice(op + ktrStep * ratio);
   const dailyCloses = dailyCandles.map((item) => item.close).filter(Number.isFinite);
@@ -180,7 +186,7 @@ function computeLevels(candles, dailyCandles, interval = '5m', opOffset = 0) {
     : null;
 
   return {
-    interval: chartInterval,
+    interval,
     op,
     ktrStep,
     ktrPlus1: ratioLevel(1),
@@ -197,7 +203,49 @@ function computeLevels(candles, dailyCandles, interval = '5m', opOffset = 0) {
     kcb03: ratioLevel(CRAZII_LEVEL_RATIOS.kcb03),
     ma30: ratioLevel(CRAZII_LEVEL_RATIOS.ma30Fallback),
     ma200,
-    price: last.close,
+  };
+}
+
+// Levels each candle had in its own session, as (index) => levels. Signals must
+// use these: with today's OP on older candles, past arrows moved every day and
+// no longer matched the signals that were sent.
+function computeSessionLevels(candles, dailyCandles, interval = '5m', opOffset = 0) {
+  const today = computeLevels(candles, dailyCandles, interval, opOffset);
+  const lastTime = candles.at(-1).time;
+  const daily = [...dailyCandles].sort((a, b) => a.time - b.time);
+  const latest = daily.at(-1);
+  const rawToday = computeLevels(candles, dailyCandles, interval, 0).op;
+  const offset = today.op - rawToday;
+  // Some feeds stamp a daily candle later than its session opens.
+  const stampedLate = Boolean(latest) && latest.time > lastTime;
+  const bySession = new Map();
+  const result = [];
+  let cursor = -1;
+  for (const candle of candles) {
+    while (cursor + 1 < daily.length && daily[cursor + 1].time <= candle.time) cursor += 1;
+    const isToday = stampedLate
+      ? localDayKey(candle.time) === localDayKey(latest.time)
+      : cursor === daily.length - 1;
+    const day = localDayKey(candle.time);
+    const key = isToday ? 'today' : cursor >= 0 ? cursor : day;
+    if (!bySession.has(key)) {
+      const open = cursor >= 0 && daily[cursor].open ? daily[cursor].open : candle.open;
+      bySession.set(key, isToday
+        ? today
+        : levelsFromOp(quantizePrice(quantizePrice(open) + offset), daily.slice(0, Math.max(cursor, 0)), String(interval || '5m')));
+    }
+    result.push(bySession.get(key));
+  }
+  return (index) => result[index];
+}
+
+// Tables built from the levels, once per session: (index) => table.
+function perSession(levelsAt, build) {
+  const tables = new Map();
+  return (index) => {
+    const levels = levelsAt(index);
+    if (!tables.has(levels)) tables.set(levels, build(levels));
+    return tables.get(levels);
   };
 }
 
@@ -228,30 +276,9 @@ function isSwingHigh(candles, index, leftBars = 2, rightBars = 2) {
 }
 
 function computeDiamondMarkers(candles, levels, context) {
-  const { atrValues, emaFast, emaSlow, ksi, bullishness, trendPhases } = context;
-  const levelValues = [
-    levels.ktrPlus3,
-    levels.ktrPlus2,
-    levels.ktrPlus1,
-    levels.pivot2,
-    levels.pivot1,
-    levels.op,
-    levels.mlp,
-    levels.ma30,
-    levels.ktrMinus1,
-    levels.ktrMinus2,
-    levels.ktrMinus3,
-    levels.kcb01,
-    levels.kcb02,
-    levels.kcb03,
-    levels.ma200,
-  ].filter((value) => value !== null && value !== undefined && Number.isFinite(Number(value)));
-
-  const nearestLevelDistance = (price) => (
-    levelValues.length
-      ? Math.min(...levelValues.map((level) => Math.abs(Number(level) - price)))
-      : Infinity
-  );
+  const { atrValues, emaFast, emaSlow, ksi, bullishness, trendPhases, levelsAt } = context;
+  const sessionLevelValues = perSession(levelsAt, confluenceLevelValues);
+  const nearestLevelDistance = (price, index) => nearestConfluenceLevelDistance(price, sessionLevelValues(index));
 
   const lookahead = levels.interval === '1d' ? 5 : 4;
   const minGapSameKind = levels.interval === '1d' ? 8 : 10;
@@ -271,8 +298,8 @@ function computeDiamondMarkers(candles, levels, context) {
     const nextCloseLow = Math.min(...right.map((item) => item.close));
     const localLow = Math.min(...neighborhood.map((item) => item.low));
     const localHigh = Math.max(...neighborhood.map((item) => item.high));
-    const levelLowDistance = nearestLevelDistance(candle.low) / atrNow;
-    const levelHighDistance = nearestLevelDistance(candle.high) / atrNow;
+    const levelLowDistance = nearestLevelDistance(candle.low, i) / atrNow;
+    const levelHighDistance = nearestLevelDistance(candle.high, i) / atrNow;
     const levelLowScore = levelLowDistance <= 0.55 ? 0.72 : levelLowDistance <= 1.1 ? 0.42 : levelLowDistance <= 1.8 ? 0.18 : 0;
     const levelHighScore = levelHighDistance <= 0.55 ? 0.72 : levelHighDistance <= 1.1 ? 0.42 : levelHighDistance <= 1.8 ? 0.18 : 0;
     const lowProminence = (localLow - candle.low) / atrNow;
@@ -534,13 +561,13 @@ function nearestConfluenceLevelDistance(price, levelValues) {
 }
 
 function filterConfluenceSpacing(markers, minGap) {
+  // In time order, the better score first within one candle. Letting a later,
+  // better marker win would erase an arrow that was already sent.
   const filtered = [];
-  for (const marker of markers.sort((a, b) => b.score - a.score)) {
-    if (!filtered.some((item) => Math.abs(item.index - marker.index) < minGap)) {
-      filtered.push(marker);
-    }
+  for (const marker of [...markers].sort((a, b) => a.index - b.index || b.score - a.score)) {
+    if (!filtered.length || marker.index - filtered.at(-1).index >= minGap) filtered.push(marker);
   }
-  return filtered.sort((a, b) => a.index - b.index);
+  return filtered;
 }
 
 function mergeTradeMarkers(baseMarkers, addMarkers, minAddGap = 2) {
@@ -550,12 +577,14 @@ function mergeTradeMarkers(baseMarkers, addMarkers, minAddGap = 2) {
     const addSide = markerSignalSide(addMarker);
     const isDuplicate = merged.some((marker) => (
       markerSignalSide(marker) === addSide
-      && Math.abs(marker.index - addMarker.index) < minAddGap
+      && marker.index <= addMarker.index
+      && addMarker.index - marker.index < minAddGap
     ));
     const conflictsOpposite = merged.some((marker) => (
       markerSignalSide(marker)
       && markerSignalSide(marker) !== addSide
-      && Math.abs(marker.index - addMarker.index) <= 1
+      && marker.index <= addMarker.index
+      && addMarker.index - marker.index <= 1
     ));
 
     if (!isDuplicate && !conflictsOpposite) merged.push(addMarker);
@@ -627,7 +656,8 @@ function filterTrueAddSignals(addMarkers, baseMarkers, minAfterBase = 6, rejectN
 
     const nearBase = baseMarkers.some((baseMarker) => (
       markerSignalSide(baseMarker)
-      && Math.abs(baseMarker.index - addMarker.index) <= rejectNearBase
+      && baseMarker.index <= addMarker.index
+      && addMarker.index - baseMarker.index <= rejectNearBase
     ));
     if (nearBase) return false;
 
@@ -687,33 +717,36 @@ function filterTpWindowAddSignals(addMarkers, baseMarkers, candles, minMove = AD
     .filter(Boolean);
 }
 
-function computeTpWindowAddMarkers(candles, levels, { atrValues, ksi, bullishness, trendPhases }, baseMarkers) {
+function computeTpWindowAddMarkers(candles, levels, { atrValues, ksi, bullishness, trendPhases, levelsAt }, baseMarkers) {
   if (!baseMarkers.length) return [];
 
   const minAfterAnchor = levels.interval === '1d' ? 3 : 4;
   const lookAheadBars = levels.interval === '1d' ? 22 : 48;
   const minGap = levels.interval === '1d' ? 4 : 5;
-  const touchRange = clamp(Math.abs(Number(levels.ktrStep || 0)) * 0.18, 1.1, 4.2);
-  const addLevels = [
-    { name: 'KTR+3', price: levels.ktrPlus3 },
-    { name: 'KTR+2', price: levels.ktrPlus2 },
-    { name: 'KTR+1', price: levels.ktrPlus1 },
-    { name: 'Pivot 02', price: levels.pivot2 },
-    { name: 'MLP', price: levels.mlp },
-    { name: 'OP', price: levels.op },
-    { name: 'Pivot 01', price: levels.pivot1 },
-    { name: '30MA', price: levels.ma30 },
-    { name: 'KTR-1', price: levels.ktrMinus1 },
-    { name: 'KTR-2', price: levels.ktrMinus2 },
-    { name: 'KTR-3', price: levels.ktrMinus3 },
-    { name: 'KCB 01', price: levels.kcb01 },
-    { name: 'KCB 02', price: levels.kcb02 },
-    { name: 'KCB 03', price: levels.kcb03 },
-  ].filter((item) => Number.isFinite(Number(item.price)));
+  const sessionTable = perSession(levelsAt, (levels) => {
+    const touchRange = clamp(Math.abs(Number(levels.ktrStep || 0)) * 0.18, 1.1, 4.2);
+    const addLevels = [
+      { name: 'KTR+3', price: levels.ktrPlus3 },
+      { name: 'KTR+2', price: levels.ktrPlus2 },
+      { name: 'KTR+1', price: levels.ktrPlus1 },
+      { name: 'Pivot 02', price: levels.pivot2 },
+      { name: 'MLP', price: levels.mlp },
+      { name: 'OP', price: levels.op },
+      { name: 'Pivot 01', price: levels.pivot1 },
+      { name: '30MA', price: levels.ma30 },
+      { name: 'KTR-1', price: levels.ktrMinus1 },
+      { name: 'KTR-2', price: levels.ktrMinus2 },
+      { name: 'KTR-3', price: levels.ktrMinus3 },
+      { name: 'KCB 01', price: levels.kcb01 },
+      { name: 'KCB 02', price: levels.kcb02 },
+      { name: 'KCB 03', price: levels.kcb03 },
+    ].filter((item) => Number.isFinite(Number(item.price)));
 
-  const nearestTouchedLevel = (price) => addLevels
-    .map((item) => ({ ...item, distance: Math.abs(price - Number(item.price)) }))
-    .sort((a, b) => a.distance - b.distance)[0] || null;
+    const nearestTouchedLevel = (price) => addLevels
+      .map((item) => ({ ...item, distance: Math.abs(price - Number(item.price)) }))
+      .sort((a, b) => a.distance - b.distance)[0] || null;
+    return { touchRange, nearestTouchedLevel };
+  });
 
   const markers = [];
   const anchors = baseMarkers
@@ -726,16 +759,16 @@ function computeTpWindowAddMarkers(candles, levels, { atrValues, ksi, bullishnes
     .filter((anchor) => anchor.side && Number.isFinite(anchor.entry))
     .sort((a, b) => a.marker.index - b.marker.index);
 
-  for (let anchorCursor = 0; anchorCursor < anchors.length; anchorCursor += 1) {
-    const anchor = anchors[anchorCursor];
-    const { side } = anchor;
-    const anchorEntry = Number(anchor.entry);
-    const startIndex = anchor.marker.index + minAfterAnchor;
-    const searchEnd = Math.min(candles.length, anchor.marker.index + lookAheadBars + 1);
-
-    for (let i = startIndex; i < searchEnd; i += 1) {
+  // Candle by candle, not anchor by anchor: a later ADD must not push out one
+  // that was already shown.
+  for (let i = 1; i < candles.length; i += 1) {
+    for (const anchor of anchors) {
+      if (anchor.done || i < anchor.marker.index + minAfterAnchor || i > anchor.marker.index + lookAheadBars) continue;
+      const { side } = anchor;
+      const anchorEntry = Number(anchor.entry);
       const candle = candles[i];
       const previous = candles[i - 1];
+      const { touchRange, nearestTouchedLevel } = sessionTable(i);
       if (!candle || !previous) continue;
 
       const hasOppositeSignal = baseMarkers.some((marker) => (
@@ -743,7 +776,10 @@ function computeTpWindowAddMarkers(candles, levels, { atrValues, ksi, bullishnes
         && marker.index > anchor.rootIndex
         && marker.index <= i
       ));
-      if (hasOppositeSignal) break;
+      if (hasOppositeSignal) {
+        anchor.done = true;
+        continue;
+      }
 
       const overlapsExistingAdd = markers.some((marker) => (
         markerSignalSide(marker) === side
@@ -812,7 +848,7 @@ function computeTpWindowAddMarkers(candles, levels, { atrValues, ksi, bullishnes
         entry,
         rootIndex: anchor.rootIndex,
       });
-      break;
+      anchor.done = true;
     }
   }
 
@@ -941,41 +977,45 @@ function bearishnessValue(bullishness, index) {
   return bullishness[index]?.value || 0;
 }
 
-function computeHighProbabilityMarkers(candles, levels, { atrValues, ksi, bullishness, trendPhases }) {
+function computeHighProbabilityMarkers(candles, levels, { atrValues, ksi, bullishness, trendPhases, levelsAt }) {
   if (hideProbabilitySignals) return [];
 
   const minGap = levels.interval === '1d' ? 5 : 7;
-  const touchRange = clamp(Math.abs(Number(levels.ktrStep || 0)) * 0.18, 1.1, 4.5);
   const rawMarkers = [];
-  const buyTrendLevels = [
-    { name: 'KTR-1', price: levels.ktrMinus1 },
-    { name: 'Pivot 01', price: levels.pivot1 },
-    { name: '30MA', price: levels.ma30 },
-    { name: 'MLP', price: levels.mlp },
-  ].filter((item) => Number.isFinite(Number(item.price)));
-  const buyDeepLevels = [
-    { name: 'KTR-2', price: levels.ktrMinus2 },
-    { name: 'KTR-3', price: levels.ktrMinus3 },
-    { name: 'Pivot 01', price: levels.pivot1 },
-  ].filter((item) => Number.isFinite(Number(item.price)));
-  const sellTrendLevels = [
-    { name: 'KTR+1', price: levels.ktrPlus1 },
-    { name: 'Pivot 02', price: levels.pivot2 },
-    { name: '30MA', price: levels.ma30 },
-    { name: 'MLP', price: levels.mlp },
-  ].filter((item) => Number.isFinite(Number(item.price)));
-  const sellExtremeLevels = [
-    { name: 'KTR+2', price: levels.ktrPlus2 },
-    { name: 'KTR+3', price: levels.ktrPlus3 },
-    { name: 'Pivot 02', price: levels.pivot2 },
-  ].filter((item) => Number.isFinite(Number(item.price)));
   const nearestTouchedLevel = (price, candidates) => candidates
     .map((item) => ({ ...item, distance: Math.abs(price - Number(item.price)) }))
     .sort((a, b) => a.distance - b.distance)[0] || null;
+  const sessionTable = perSession(levelsAt, (levels) => {
+    const touchRange = clamp(Math.abs(Number(levels.ktrStep || 0)) * 0.18, 1.1, 4.5);
+    const buyTrendLevels = [
+      { name: 'KTR-1', price: levels.ktrMinus1 },
+      { name: 'Pivot 01', price: levels.pivot1 },
+      { name: '30MA', price: levels.ma30 },
+      { name: 'MLP', price: levels.mlp },
+    ].filter((item) => Number.isFinite(Number(item.price)));
+    const buyDeepLevels = [
+      { name: 'KTR-2', price: levels.ktrMinus2 },
+      { name: 'KTR-3', price: levels.ktrMinus3 },
+      { name: 'Pivot 01', price: levels.pivot1 },
+    ].filter((item) => Number.isFinite(Number(item.price)));
+    const sellTrendLevels = [
+      { name: 'KTR+1', price: levels.ktrPlus1 },
+      { name: 'Pivot 02', price: levels.pivot2 },
+      { name: '30MA', price: levels.ma30 },
+      { name: 'MLP', price: levels.mlp },
+    ].filter((item) => Number.isFinite(Number(item.price)));
+    const sellExtremeLevels = [
+      { name: 'KTR+2', price: levels.ktrPlus2 },
+      { name: 'KTR+3', price: levels.ktrPlus3 },
+      { name: 'Pivot 02', price: levels.pivot2 },
+    ].filter((item) => Number.isFinite(Number(item.price)));
+    return { levels, touchRange, buyTrendLevels, buyDeepLevels, sellTrendLevels, sellExtremeLevels };
+  });
 
   for (let i = 4; i < candles.length; i += 1) {
     const candle = candles[i];
     const previous = candles[i - 1];
+    const { levels: session, touchRange, buyTrendLevels, buyDeepLevels, sellTrendLevels, sellExtremeLevels } = sessionTable(i);
     if (!candle || !previous) continue;
 
     const atrNow = Math.max(atrValues[i] || candle.high - candle.low, Number.EPSILON);
@@ -998,8 +1038,8 @@ function computeHighProbabilityMarkers(candles, levels, { atrValues, ksi, bullis
     const reactionSell = candle.close <= candle.open || candle.close < previous.close || upperWickRatio >= 0.28;
     const phaseBuy = displayedCandleSide(candles, trendPhases, i) === 'buy';
     const phaseSell = displayedCandleSide(candles, trendPhases, i) === 'sell';
-    const aboveOp = candle.close >= levels.op;
-    const belowOp = candle.close <= levels.op;
+    const aboveOp = candle.close >= session.op;
+    const belowOp = candle.close <= session.op;
 
     const buyTrendLevel = nearestTouchedLevel(candle.low, buyTrendLevels);
     const buyDeepLevel = nearestTouchedLevel(candle.low, buyDeepLevels);
@@ -1264,30 +1304,34 @@ function computeSellConfluenceMarkers(candles, levels, { atrValues, ksi, bullish
   return filterConfluenceSpacing(rawMarkers, minGap);
 }
 
-function computeAddMarkers(candles, levels, { atrValues, ksi, bullishness, trendPhases }) {
+function computeAddMarkers(candles, levels, { atrValues, ksi, bullishness, trendPhases, levelsAt }) {
   const minGap = levels.interval === '1d' ? 8 : 10;
   const lookback = levels.interval === '1d' ? 5 : 8;
-  const touchRange = clamp(Math.abs(Number(levels.ktrStep || 0)) * 0.12, 0.8, 3.2);
   const rawMarkers = [];
-  const addLevels = [
-    { name: 'KTR+2', price: levels.ktrPlus2 },
-    { name: 'KTR+1', price: levels.ktrPlus1 },
-    { name: 'Pivot 02', price: levels.pivot2 },
-    { name: 'MLP', price: levels.mlp },
-    { name: 'OP', price: levels.op },
-    { name: 'Pivot 01', price: levels.pivot1 },
-    { name: '30MA', price: levels.ma30 },
-    { name: 'KTR-1', price: levels.ktrMinus1 },
-    { name: 'KTR-2', price: levels.ktrMinus2 },
-  ].filter((item) => Number.isFinite(Number(item.price)));
+  const sessionTable = perSession(levelsAt, (levels) => {
+    const touchRange = clamp(Math.abs(Number(levels.ktrStep || 0)) * 0.12, 0.8, 3.2);
+    const addLevels = [
+      { name: 'KTR+2', price: levels.ktrPlus2 },
+      { name: 'KTR+1', price: levels.ktrPlus1 },
+      { name: 'Pivot 02', price: levels.pivot2 },
+      { name: 'MLP', price: levels.mlp },
+      { name: 'OP', price: levels.op },
+      { name: 'Pivot 01', price: levels.pivot1 },
+      { name: '30MA', price: levels.ma30 },
+      { name: 'KTR-1', price: levels.ktrMinus1 },
+      { name: 'KTR-2', price: levels.ktrMinus2 },
+    ].filter((item) => Number.isFinite(Number(item.price)));
 
-  const nearestTouchedLevel = (price) => addLevels
-    .map((item) => ({ ...item, distance: Math.abs(price - Number(item.price)) }))
-    .sort((a, b) => a.distance - b.distance)[0] || null;
+    const nearestTouchedLevel = (price) => addLevels
+      .map((item) => ({ ...item, distance: Math.abs(price - Number(item.price)) }))
+      .sort((a, b) => a.distance - b.distance)[0] || null;
+    return { touchRange, nearestTouchedLevel };
+  });
 
   for (let i = lookback; i < candles.length; i += 1) {
     const candle = candles[i];
     const previous = candles[i - 1];
+    const { touchRange, nearestTouchedLevel } = sessionTable(i);
     const atrNow = Math.max(atrValues[i] || candle.high - candle.low, Number.EPSILON);
     const range = Math.max(candle.high - candle.low, Math.abs(candle.close - candle.open), Number.EPSILON);
     const lowerWick = Math.min(candle.open, candle.close) - candle.low;
@@ -1358,44 +1402,48 @@ function computeAddMarkers(candles, levels, { atrValues, ksi, bullishness, trend
   return filterConfluenceSpacing(rawMarkers, minGap);
 }
 
-function computeCycleContinuationAddMarkers(candles, levels, { atrValues, ksi, bullishness, trendPhases }) {
+function computeCycleContinuationAddMarkers(candles, levels, { atrValues, ksi, bullishness, trendPhases, levelsAt }) {
   const trendLookback = levels.interval === '1d' ? 5 : 7;
   const pullbackLookback = levels.interval === '1d' ? 2 : 3;
   const minGap = levels.interval === '1d' ? 4 : 5;
-  const touchRange = clamp(Math.abs(Number(levels.ktrStep || 0)) * 0.18, 1.1, 4.5);
   const rawMarkers = [];
-  const addLevels = [
-    { name: 'KTR+3', price: levels.ktrPlus3 },
-    { name: 'KTR+2', price: levels.ktrPlus2 },
-    { name: 'KTR+1', price: levels.ktrPlus1 },
-    { name: 'Pivot 01', price: levels.pivot1 },
-    { name: 'MLP', price: levels.mlp },
-    { name: 'OP', price: levels.op },
-    { name: '30MA', price: levels.ma30 },
-    { name: 'KTR-1', price: levels.ktrMinus1 },
-    { name: 'KTR-2', price: levels.ktrMinus2 },
-    { name: 'KTR-3', price: levels.ktrMinus3 },
-    { name: 'Pivot 02', price: levels.pivot2 },
-    { name: 'KCB 01', price: levels.kcb01 },
-    { name: 'KCB 02', price: levels.kcb02 },
-    { name: 'KCB 03', price: levels.kcb03 },
-  ].filter((item) => Number.isFinite(Number(item.price)));
+  const sessionTable = perSession(levelsAt, (levels) => {
+    const touchRange = clamp(Math.abs(Number(levels.ktrStep || 0)) * 0.18, 1.1, 4.5);
+    const addLevels = [
+      { name: 'KTR+3', price: levels.ktrPlus3 },
+      { name: 'KTR+2', price: levels.ktrPlus2 },
+      { name: 'KTR+1', price: levels.ktrPlus1 },
+      { name: 'Pivot 01', price: levels.pivot1 },
+      { name: 'MLP', price: levels.mlp },
+      { name: 'OP', price: levels.op },
+      { name: '30MA', price: levels.ma30 },
+      { name: 'KTR-1', price: levels.ktrMinus1 },
+      { name: 'KTR-2', price: levels.ktrMinus2 },
+      { name: 'KTR-3', price: levels.ktrMinus3 },
+      { name: 'Pivot 02', price: levels.pivot2 },
+      { name: 'KCB 01', price: levels.kcb01 },
+      { name: 'KCB 02', price: levels.kcb02 },
+      { name: 'KCB 03', price: levels.kcb03 },
+    ].filter((item) => Number.isFinite(Number(item.price)));
 
-  const nearestTouchedLevel = (prices) => {
-    let best = null;
-    for (const price of prices) {
-      if (!Number.isFinite(price)) continue;
-      for (const level of addLevels) {
-        const distance = Math.abs(price - Number(level.price));
-        if (!best || distance < best.distance) best = { ...level, distance };
+    const nearestTouchedLevel = (prices) => {
+      let best = null;
+      for (const price of prices) {
+        if (!Number.isFinite(price)) continue;
+        for (const level of addLevels) {
+          const distance = Math.abs(price - Number(level.price));
+          if (!best || distance < best.distance) best = { ...level, distance };
+        }
       }
-    }
-    return best;
-  };
+      return best;
+    };
+    return { touchRange, nearestTouchedLevel };
+  });
 
   for (let i = trendLookback + pullbackLookback; i < candles.length; i += 1) {
     const candle = candles[i];
     const previous = candles[i - 1];
+    const { touchRange, nearestTouchedLevel } = sessionTable(i);
     if (!candle || !previous) continue;
 
     const side = displayedCandleSide(candles, trendPhases, i);
@@ -1569,6 +1617,7 @@ function computeIndicators(candles, levels, options = {}) {
     ksi,
     bullishness,
     trendPhases,
+    levelsAt: options.levelsAt || (() => levels),
   };
   const diamondMarkers = hideDiamondSignals ? [] : computeDiamondMarkers(candles, levels, context);
   const diamondLine = latestDiamondLineFromMarkers(candles, diamondMarkers);
@@ -1620,7 +1669,8 @@ function computeIndicators(candles, levels, options = {}) {
     : computeRtZones(candles, { ...options.rt, formingLast: closedCandles.length < candles.length });
 
   const trend = computeTrendStructure(closedCandles, options.interval, options.trend, options.trendFrames);
-  return { ksi, bullishness, markers, trendPhases, diamondLine, rtZones, trend };
+  const smc = computeSmc(closedCandles, options.smc, { atrValues, swingStructure });
+  return { ksi, bullishness, markers, trendPhases, diamondLine, rtZones, trend, smc };
 }
 
 // ---- RT (retest) zones ----------------------------------------------------
@@ -1643,6 +1693,10 @@ const RT_DEFAULTS = {
   overlapKeepNewest: true,
   overlapPercent: 50,
   insideDropsOld: true,
+  // fixed: one zone per side, kept until price breaks it or a new period starts
+  // (see holdPeriod); newest: a newer zone replaces it (then the overlap
+  // options and maxActivePerSide apply).
+  holdMode: 'fixed',
   maxActivePerSide: 1, // like Nosd: draw only the newest still-valid zone per side
   minOpposite: 1,
   requireExtreme: false,
@@ -1671,6 +1725,7 @@ function normalizeRtOptions(input) {
     overlapKeepNewest: bool('overlapKeepNewest'),
     overlapPercent: int('overlapPercent', 1, 100),
     insideDropsOld: bool('insideDropsOld'),
+    holdMode: pick('holdMode', ['fixed', 'newest']),
     maxActivePerSide: int('maxActivePerSide', 1, 20),
     minOpposite: int('minOpposite', 1, 10),
     requireExtreme: bool('requireExtreme'),
@@ -1716,8 +1771,10 @@ function computeRtZones(candles, rawOptions) {
     return (height > 0 && (covered / height) * 100 >= opts.overlapPercent) || (opts.insideDropsOld && inside);
   };
 
+  const fixed = opts.holdMode !== 'newest';
+
   const showZone = (zone, index) => {
-    if (opts.overlapKeepNewest) {
+    if (!fixed && opts.overlapKeepNewest) {
       // "Newest" means the later RT candle, not the zone that happened to be
       // confirmed later: an older zone confirmed on the same bar as (or after)
       // a newer overlapping one must not wipe the newer one out.
@@ -1733,7 +1790,7 @@ function computeRtZones(candles, rawOptions) {
         if (replaces(zone, old)) shown.splice(k, 1);
       }
     }
-    if (opts.oppositeDrop !== 'off') {
+    if (!fixed && opts.oppositeDrop !== 'off') {
       for (const old of shown) {
         if (old.side === zone.side || old.status !== 'active' || old.index > zone.index) continue;
         const overlap = Math.min(old.top, zone.top) - Math.max(old.bottom, zone.bottom);
@@ -1744,6 +1801,7 @@ function computeRtZones(candles, rawOptions) {
       }
     }
     zone.shown = true;
+    zone.shownIndex = index ?? zone.index;
     zone.leftIndex = index;
     shown.push(zone);
   };
@@ -1836,6 +1894,8 @@ function computeRtZones(candles, rawOptions) {
     if (!opts.showOnlyAfterLeave) showZone(zone, undefined);
   }
 
+  if (fixed) return holdZones(candles, shown, opts).map((zone) => rtZoneResult(candles, zone));
+
   // Like Nosd: of the zones still valid, only the newest per side are drawn
   // (an older one comes back if the newer one gets broken).
   const newestLive = new Set();
@@ -1852,17 +1912,79 @@ function computeRtZones(candles, rawOptions) {
     .sort((a, b) => a.index - b.index)
     .filter((zone) => (zone.status === 'active' ? newestLive.has(zone) : opts.keepExpired))
     .slice(-opts.maxZones)
-    .map((zone) => ({
-      side: zone.side,
-      status: zone.status,
-      time: candles[zone.index].time,
-      endTime: zone.endIndex !== undefined ? candles[zone.endIndex].time : null,
-      leftTime: zone.leftIndex !== undefined ? candles[zone.leftIndex].time : null,
-      retestTime: zone.retestIndex !== undefined ? candles[zone.retestIndex].time : null,
-      top: quantizePrice(zone.top),
-      bottom: quantizePrice(zone.bottom),
-    }));
+    .map((zone) => rtZoneResult(candles, zone));
   return result;
+}
+
+function rtZoneResult(candles, zone) {
+  return {
+    side: zone.side,
+    status: zone.status,
+    time: candles[zone.index].time,
+    endTime: zone.endIndex !== undefined ? candles[zone.endIndex].time : null,
+    leftTime: zone.leftIndex !== undefined ? candles[zone.leftIndex].time : null,
+    retestTime: zone.retestIndex !== undefined ? candles[zone.retestIndex].time : null,
+    top: quantizePrice(zone.top),
+    bottom: quantizePrice(zone.bottom),
+  };
+}
+
+// How long a zone is held: a trading day, a third of it on M1 (the chart only
+// has 1000 candles there), a week on H4, 30 days on D1. Gold's trading day
+// starts at 22:00 / 23:00 UTC (05:00 / 06:00 in Vietnam), its week on Sunday.
+function holdPeriod(candles) {
+  let step = Infinity;
+  for (let i = 1; i < candles.length; i += 1) step = Math.min(step, candles[i].time - candles[i - 1].time);
+  const seconds = step <= 60 ? 8 * 3600 : step < 14400 ? 86400 : step < 86400 ? 7 * 86400 : step < 7 * 86400 ? 30 * 86400 : 365 * 86400;
+  return (time) => Math.floor((Number(time) + 2 * 3600 - 4 * 86400) / seconds);
+}
+
+// Picks one zone per side and keeps it: a newer zone waits until the held one
+// is broken or the next period starts. Each pick is the newest valid zone known
+// at that candle that does not overlap the zone held on the other side, so
+// later candles never change an earlier pick. Only zones of this period and
+// the one before count: how much history the chart loaded must not matter.
+function holdZones(candles, zones, opts) {
+  const held = { sell: null, buy: null };
+  const past = new Map(); // zone -> candle where it stopped being held
+  const waiting = zones.slice().sort((a, b) => a.shownIndex - b.shownIndex || a.index - b.index);
+  const known = { sell: [], buy: [] };
+  const periodOf = holdPeriod(candles);
+  let cursor = 0;
+  let periodStart = 0;
+  let previousStart = 0;
+  for (let i = 0; i < candles.length; i += 1) {
+    while (cursor < waiting.length && waiting[cursor].shownIndex <= i) {
+      known[waiting[cursor].side].push(waiting[cursor]);
+      cursor += 1;
+    }
+    const newPeriod = i > 0 && periodOf(candles[i].time) !== periodOf(candles[i - 1].time);
+    if (newPeriod) {
+      previousStart = periodStart;
+      periodStart = i;
+    }
+    for (const side of ['sell', 'buy']) {
+      const current = held[side];
+      if (current && (newPeriod || current.endIndex === i)) {
+        past.set(current, i);
+        held[side] = null;
+      }
+    }
+    for (const side of ['sell', 'buy']) {
+      if (held[side]) continue;
+      known[side] = known[side].filter((zone) => zone.index >= previousStart && (zone.endIndex === undefined || zone.endIndex > i));
+      const other = held[side === 'sell' ? 'buy' : 'sell'];
+      const free = known[side].filter((zone) => !other || zone.top <= other.bottom || zone.bottom >= other.top);
+      if (!free.length) continue;
+      held[side] = free.reduce((best, zone) => (zone.index > best.index ? zone : best));
+      past.delete(held[side]);
+    }
+  }
+  const live = [held.sell, held.buy].filter(Boolean).map((zone) => ({ ...zone, status: 'active', endIndex: undefined }));
+  const ended = opts.keepExpired
+    ? [...past].map(([zone, endIndex]) => ({ ...zone, status: 'expired', endIndex }))
+    : [];
+  return [...ended, ...live].sort((a, b) => a.index - b.index).slice(-opts.maxZones);
 }
 
 // ---- Trend: H4 · H1 · M15 + the chart's timeframe ---------------------------
@@ -2159,5 +2281,5 @@ function computeTrendStructure(candles, interval = '5m', rawOptions, providedFra
   };
 }
 
-module.exports = { computeLevels, computeIndicators, computeRtZones, normalizeRtOptions, computeTrendStructure, formatPrice };
+module.exports = { computeLevels, computeSessionLevels, computeIndicators, computeRtZones, normalizeRtOptions, computeTrendStructure, formatPrice };
 

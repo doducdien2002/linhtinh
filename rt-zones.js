@@ -16,6 +16,7 @@
     overlapKeepNewest: true,
     overlapPercent: 50,
     insideDropsOld: true,
+    holdMode: 'fixed',
     maxActivePerSide: 1,
     minOpposite: 1,
     requireExtreme: false,
@@ -24,6 +25,7 @@
     showOnlyAfterLeave: true,
     keepExpired: true,
     showText: true,
+    showProfile: true,
     colorSell: '#f23645',
     colorBuy: '#089981',
     colorExpired: '#868ea0',
@@ -33,14 +35,15 @@
   // Settings panel layout: [key, label, kind, extra]
   const FIELDS = [
     ['side', 'Loại nến RT', 'select', [['both', 'Cả hai'], ['sell', 'Chỉ Sell'], ['buy', 'Chỉ Buy']]],
+    ['holdMode', 'Giữ ô (mỗi chiều 1 ô cố định)', 'select', [['fixed', 'Cố định trong ngày, tới khi bị phá'], ['newest', 'Luôn đổi sang ô mới nhất']]],
     ['leaveMode', 'Kiểu vẽ ô', 'select', [['leave', 'Chờ giá rời ô'], ['confirm', 'Có nến xác nhận']]],
     ['discardMode', 'Giá chưa rời ô: bỏ nến RT khi', 'select', [['close', 'Có nến đóng vượt đỉnh / đáy nến RT'], ['wick', 'Chỉ cần râu vượt']]],
     ['expireMode', 'Ô hết hiệu lực', 'select', [['close', 'Khi nến đóng xuyên qua ô'], ['touch', 'Ngay khi giá chạm ô']]],
     ['wickThrough', 'Râu nến xuyên hẳn qua ô thì ô hết hiệu lực', 'check'],
-    ['overlapKeepNewest', 'Ô cùng chiều chồng nhau: chỉ giữ ô mới hơn', 'check'],
+    ['overlapKeepNewest', 'Ô cùng chiều chồng nhau: chỉ giữ ô mới hơn (khi đổi ô mới nhất)', 'check'],
     ['overlapPercent', 'Ô cũ bị ô mới phủ từ bao nhiêu % chiều cao thì bỏ', 'number', [1, 100]],
     ['insideDropsOld', 'Ô mới nằm trọn trong ô cũ thì bỏ ô cũ', 'check'],
-    ['maxActivePerSide', 'Số ô còn hiệu lực hiện mỗi chiều', 'number', [1, 20]],
+    ['maxActivePerSide', 'Số ô còn hiệu lực hiện mỗi chiều (khi đổi ô mới nhất)', 'number', [1, 20]],
     ['minOpposite', 'Số nến ngược màu tối thiểu trước nến RT', 'number', [1, 10]],
     ['requireExtreme', 'Nến RT phải là đỉnh/đáy của nhịp hồi (cả râu)', 'check'],
     ['emaFilter', 'Lọc xu hướng bằng EMA', 'check'],
@@ -48,6 +51,7 @@
     ['showOnlyAfterLeave', 'Chỉ hiện ô sau khi giá đã rời khỏi ô', 'check'],
     ['keepExpired', 'Giữ lại ô đã hết hiệu lực (tô mờ)', 'check'],
     ['showText', 'Hiện chữ trong ô', 'check'],
+    ['showProfile', 'Hiện volume profile + POC (ước lượng)', 'check'],
     ['colors', 'Màu vùng Sell · Buy · đã hết hiệu lực', 'colors'],
     ['opacity', 'Độ đậm nền vùng (%)', 'number', [1, 60]],
   ];
@@ -80,7 +84,7 @@
 
   // Options the server needs (colors and text are display-only).
   function serverOptions() {
-    const { showText, colorSell, colorBuy, colorExpired, opacity, ...rest } = settings;
+    const { showText, showProfile, colorSell, colorBuy, colorExpired, opacity, ...rest } = settings;
     return rest;
   }
 
@@ -91,8 +95,63 @@
     return `rgba(${parseInt(value.slice(0, 2), 16)}, ${parseInt(value.slice(2, 4), 16)}, ${parseInt(value.slice(4, 6), 16)}, ${alpha})`;
   }
 
-  function createLayer({ chart, series }) {
+  const POC_COLOR = '#f0b90b';
+  const PROFILE_RETRY_MS = 60000;
+
+  // `fetchProfiles(context, zones)` resolves to one profile (or null) per zone.
+  function createLayer({ chart, series, fetchProfiles }) {
     let zones = [];
+    let context = null;
+    // zone key -> { profile, triedAt }. A profile never changes once known.
+    const profiles = new Map();
+
+    const profileKey = (zone, ctx = context) => [ctx?.symbol, ctx?.interval, zone.time, zone.top, zone.bottom].join('|');
+
+    async function loadProfiles() {
+      if (!fetchProfiles || !context || !settings.enabled || !settings.showProfile) return;
+      const now = Date.now();
+      const wanted = zones.filter((zone) => {
+        const known = profiles.get(profileKey(zone));
+        return zone.status === 'active' && !known?.profile && !(known && now - known.triedAt < PROFILE_RETRY_MS);
+      });
+      if (!wanted.length) return;
+      const asked = context;
+      for (const zone of wanted) profiles.set(profileKey(zone, asked), { profile: null, triedAt: now });
+      try {
+        const found = await fetchProfiles(asked, wanted);
+        wanted.forEach((zone, i) => {
+          if (found?.[i]) profiles.set(profileKey(zone, asked), { profile: found[i], triedAt: now });
+        });
+        requestUpdate();
+      } catch (error) {
+        console.warn('Volume profile unavailable:', error.message);
+      }
+    }
+
+    function drawProfile(ctx, profile, { left, right, y1, y2, color, candleRight }) {
+      const from = Math.max(candleRight, 0);
+      const width = Math.min(150, (right - from) * 0.35);
+      if (width < 12) return;
+      const rowHeight = (y1 - y2) / profile.rows.length; // y1: top price, so negative
+      ctx.fillStyle = withAlpha(color, 0.5);
+      profile.rows.forEach((value, r) => {
+        if (value > 0) ctx.fillRect(from, y2 + (r + 1) * rowHeight, width * value, Math.max(1, -rowHeight));
+      });
+      const y = series.priceToCoordinate(profile.poc);
+      if (y === null) return;
+      ctx.fillStyle = POC_COLOR;
+      // Stop before the "RT SELL / RT BUY" text at the right edge.
+      const lineEnd = right - (settings.showText ? 66 : 0);
+      ctx.fillRect(Math.max(left, 0), Math.round(y), Math.max(0, lineEnd - Math.max(left, 0)), 1);
+      ctx.fillRect(from, Math.round(y) - 1, width, 3);
+      if (settings.showText && Math.abs(y2 - y1) >= 24) {
+        ctx.save();
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(`POC ${profile.poc}`, from + width + 6, y - 2);
+        ctx.restore();
+      }
+    }
 
     function bars() {
       const data = typeof series.data === 'function' ? series.data() : [];
@@ -158,6 +217,9 @@
               ctx.lineWidth = 1;
               ctx.strokeRect(Math.round(left) + 0.5, Math.round(top) + 0.5, Math.max(1, Math.round(right - left) - 1), Math.max(1, Math.round(height) - 1));
 
+              const profile = settings.showProfile ? profiles.get(profileKey(zone))?.profile : null;
+              if (profile) drawProfile(ctx, profile, { left, right, y1, y2, color, candleRight: startX + halfBar });
+
               if (settings.showText && height >= 10) {
                 ctx.fillStyle = withAlpha(color, 0.85);
                 ctx.fillText(zone.side === 'sell' ? 'RT SELL' : 'RT BUY', right - 10, top + height / 2);
@@ -184,12 +246,18 @@
     };
     series.attachPrimitive(primitive);
 
-    const onSettings = () => requestUpdate();
+    const onSettings = () => {
+      loadProfiles();
+      requestUpdate();
+    };
     listeners.add(onSettings);
 
     return {
-      setZones(next) {
+      // `nextContext`: { symbol, interval } the zones belong to.
+      setZones(next, nextContext = null) {
         zones = Array.isArray(next) ? next : [];
+        context = nextContext;
+        loadProfiles();
         requestUpdate();
       },
       destroy() {
@@ -237,7 +305,7 @@
     }
   }
 
-  const DISPLAY_ONLY = new Set(['showText', 'colorSell', 'colorBuy', 'colorExpired', 'opacity']);
+  const DISPLAY_ONLY = new Set(['showText', 'showProfile', 'colorSell', 'colorBuy', 'colorExpired', 'opacity']);
 
   function buildPanel(host) {
     panel = document.createElement('div');
