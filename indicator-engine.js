@@ -1693,10 +1693,6 @@ const RT_DEFAULTS = {
   overlapKeepNewest: true,
   overlapPercent: 50,
   insideDropsOld: true,
-  // fixed: one zone per side, kept until price breaks it or a new period starts
-  // (see holdPeriod); newest: a newer zone replaces it (then the overlap
-  // options and maxActivePerSide apply).
-  holdMode: 'fixed',
   maxActivePerSide: 1, // like Nosd: draw only the newest still-valid zone per side
   minOpposite: 1,
   requireExtreme: false,
@@ -1725,7 +1721,6 @@ function normalizeRtOptions(input) {
     overlapKeepNewest: bool('overlapKeepNewest'),
     overlapPercent: int('overlapPercent', 1, 100),
     insideDropsOld: bool('insideDropsOld'),
-    holdMode: pick('holdMode', ['fixed', 'newest']),
     maxActivePerSide: int('maxActivePerSide', 1, 20),
     minOpposite: int('minOpposite', 1, 10),
     requireExtreme: bool('requireExtreme'),
@@ -1771,10 +1766,8 @@ function computeRtZones(candles, rawOptions) {
     return (height > 0 && (covered / height) * 100 >= opts.overlapPercent) || (opts.insideDropsOld && inside);
   };
 
-  const fixed = opts.holdMode !== 'newest';
-
   const showZone = (zone, index) => {
-    if (!fixed && opts.overlapKeepNewest) {
+    if (opts.overlapKeepNewest) {
       // "Newest" means the later RT candle, not the zone that happened to be
       // confirmed later: an older zone confirmed on the same bar as (or after)
       // a newer overlapping one must not wipe the newer one out.
@@ -1790,7 +1783,7 @@ function computeRtZones(candles, rawOptions) {
         if (replaces(zone, old)) shown.splice(k, 1);
       }
     }
-    if (!fixed && opts.oppositeDrop !== 'off') {
+    if (opts.oppositeDrop !== 'off') {
       for (const old of shown) {
         if (old.side === zone.side || old.status !== 'active' || old.index > zone.index) continue;
         const overlap = Math.min(old.top, zone.top) - Math.max(old.bottom, zone.bottom);
@@ -1801,7 +1794,6 @@ function computeRtZones(candles, rawOptions) {
       }
     }
     zone.shown = true;
-    zone.shownIndex = index ?? zone.index;
     zone.leftIndex = index;
     shown.push(zone);
   };
@@ -1894,8 +1886,6 @@ function computeRtZones(candles, rawOptions) {
     if (!opts.showOnlyAfterLeave) showZone(zone, undefined);
   }
 
-  if (fixed) return holdZones(candles, shown, opts).map((zone) => rtZoneResult(candles, zone));
-
   // Like Nosd: of the zones still valid, only the newest per side are drawn
   // (an older one comes back if the newer one gets broken).
   const newestLive = new Set();
@@ -1912,79 +1902,17 @@ function computeRtZones(candles, rawOptions) {
     .sort((a, b) => a.index - b.index)
     .filter((zone) => (zone.status === 'active' ? newestLive.has(zone) : opts.keepExpired))
     .slice(-opts.maxZones)
-    .map((zone) => rtZoneResult(candles, zone));
+    .map((zone) => ({
+      side: zone.side,
+      status: zone.status,
+      time: candles[zone.index].time,
+      endTime: zone.endIndex !== undefined ? candles[zone.endIndex].time : null,
+      leftTime: zone.leftIndex !== undefined ? candles[zone.leftIndex].time : null,
+      retestTime: zone.retestIndex !== undefined ? candles[zone.retestIndex].time : null,
+      top: quantizePrice(zone.top),
+      bottom: quantizePrice(zone.bottom),
+    }));
   return result;
-}
-
-function rtZoneResult(candles, zone) {
-  return {
-    side: zone.side,
-    status: zone.status,
-    time: candles[zone.index].time,
-    endTime: zone.endIndex !== undefined ? candles[zone.endIndex].time : null,
-    leftTime: zone.leftIndex !== undefined ? candles[zone.leftIndex].time : null,
-    retestTime: zone.retestIndex !== undefined ? candles[zone.retestIndex].time : null,
-    top: quantizePrice(zone.top),
-    bottom: quantizePrice(zone.bottom),
-  };
-}
-
-// How long a zone is held: a trading day, a third of it on M1 (the chart only
-// has 1000 candles there), a week on H4, 30 days on D1. Gold's trading day
-// starts at 22:00 / 23:00 UTC (05:00 / 06:00 in Vietnam), its week on Sunday.
-function holdPeriod(candles) {
-  let step = Infinity;
-  for (let i = 1; i < candles.length; i += 1) step = Math.min(step, candles[i].time - candles[i - 1].time);
-  const seconds = step <= 60 ? 8 * 3600 : step < 14400 ? 86400 : step < 86400 ? 7 * 86400 : step < 7 * 86400 ? 30 * 86400 : 365 * 86400;
-  return (time) => Math.floor((Number(time) + 2 * 3600 - 4 * 86400) / seconds);
-}
-
-// Picks one zone per side and keeps it: a newer zone waits until the held one
-// is broken or the next period starts. Each pick is the newest valid zone known
-// at that candle that does not overlap the zone held on the other side, so
-// later candles never change an earlier pick. Only zones of this period and
-// the one before count: how much history the chart loaded must not matter.
-function holdZones(candles, zones, opts) {
-  const held = { sell: null, buy: null };
-  const past = new Map(); // zone -> candle where it stopped being held
-  const waiting = zones.slice().sort((a, b) => a.shownIndex - b.shownIndex || a.index - b.index);
-  const known = { sell: [], buy: [] };
-  const periodOf = holdPeriod(candles);
-  let cursor = 0;
-  let periodStart = 0;
-  let previousStart = 0;
-  for (let i = 0; i < candles.length; i += 1) {
-    while (cursor < waiting.length && waiting[cursor].shownIndex <= i) {
-      known[waiting[cursor].side].push(waiting[cursor]);
-      cursor += 1;
-    }
-    const newPeriod = i > 0 && periodOf(candles[i].time) !== periodOf(candles[i - 1].time);
-    if (newPeriod) {
-      previousStart = periodStart;
-      periodStart = i;
-    }
-    for (const side of ['sell', 'buy']) {
-      const current = held[side];
-      if (current && (newPeriod || current.endIndex === i)) {
-        past.set(current, i);
-        held[side] = null;
-      }
-    }
-    for (const side of ['sell', 'buy']) {
-      if (held[side]) continue;
-      known[side] = known[side].filter((zone) => zone.index >= previousStart && (zone.endIndex === undefined || zone.endIndex > i));
-      const other = held[side === 'sell' ? 'buy' : 'sell'];
-      const free = known[side].filter((zone) => !other || zone.top <= other.bottom || zone.bottom >= other.top);
-      if (!free.length) continue;
-      held[side] = free.reduce((best, zone) => (zone.index > best.index ? zone : best));
-      past.delete(held[side]);
-    }
-  }
-  const live = [held.sell, held.buy].filter(Boolean).map((zone) => ({ ...zone, status: 'active', endIndex: undefined }));
-  const ended = opts.keepExpired
-    ? [...past].map(([zone, endIndex]) => ({ ...zone, status: 'expired', endIndex }))
-    : [];
-  return [...ended, ...live].sort((a, b) => a.index - b.index).slice(-opts.maxZones);
 }
 
 // ---- Trend: H4 · H1 · M15 + the chart's timeframe ---------------------------
