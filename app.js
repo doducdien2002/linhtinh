@@ -297,12 +297,9 @@ const ADD_SIGNAL_TP_MAX_MOVE = 10;
 const TELEGRAM_AUTO_INTERVAL = '5m';
 const TELEGRAM_SIGNAL_STORAGE_KEY = 'craziiTelegramOpenSignals';
 const TELEGRAM_SIGNAL_MAX_OPEN = 10;
-const TELEGRAM_TP_ORDER = ['TP1', 'TP2', 'TP3'];
+const TELEGRAM_TP_ORDER = ['TP1', 'TP2', 'TP3', 'TP4', 'TP5'];
+const TRADE_TP_MOVES = [5, 10, 15, 20, 30]; // same as TP_MOVES in signal-outcome.js
 const TRADE_ENTRY_RANGE_MOVE = 4;
-const TRADE_SL_BUFFER_MOVE = 7;
-const TRADE_SL_MOVE = TRADE_ENTRY_RANGE_MOVE + TRADE_SL_BUFFER_MOVE;
-const TRADE_TP_MIN_MOVE = 5;
-const TRADE_TP_MAX_MOVE = 15;
 const PRICE_LEVEL_STORAGE_KEY = 'craziiHiddenPriceLevels';
 const PRICE_LEVEL_KEYS = [
   'price',
@@ -2192,7 +2189,7 @@ function formatEntryRange(signal) {
   return formatTradePrice(signal.entry);
 }
 
-function tradeLevelsFromEntry(entry, isBuy) {
+function tradeLevelsFromEntry(entry, isBuy, stopMove = 11) {
   const base = Number(entry);
   if (!Number.isFinite(base)) return null;
 
@@ -2205,17 +2202,23 @@ function tradeLevelsFromEntry(entry, isBuy) {
     entryText: isBuy
       ? `${formatTradePrice(entryHigh)} - ${formatTradePrice(entryLow)}`
       : `${formatTradePrice(entryLow)} - ${formatTradePrice(entryHigh)}`,
-    sl: isBuy ? entryLow - TRADE_SL_BUFFER_MOVE : entryHigh + TRADE_SL_BUFFER_MOVE,
-    tp1: isBuy ? targetBase + TRADE_TP_MIN_MOVE : targetBase - TRADE_TP_MIN_MOVE,
-    tp2: isBuy ? targetBase + 10 : targetBase - 10,
-    tp3: isBuy ? targetBase + TRADE_TP_MAX_MOVE : targetBase - TRADE_TP_MAX_MOVE,
+    sl: isBuy ? targetBase - stopMove : targetBase + stopMove,
+    ...Object.fromEntries(TRADE_TP_MOVES.map((move, n) => [`tp${n + 1}`, isBuy ? targetBase + move : targetBase - move])),
   };
 }
 
-async function reserveTelegramSignalNumberFromFirebase() {
+// The TPs a signal has: older saved ones stop at TP3.
+function telegramTargets(signal) {
+  const missing = TELEGRAM_TP_ORDER.findIndex((name) => !Number.isFinite(parseFloat(signal?.[name.toLowerCase()])));
+  return TELEGRAM_TP_ORDER.slice(0, missing === -1 ? TELEGRAM_TP_ORDER.length : missing);
+}
+
+// Resolves to null when this signal is already on Telegram.
+async function reserveTelegramSignalNumberFromFirebase(deliveryId) {
   if (!authState.sessionId) throw new Error('Cần đăng nhập để lấy STT kèo từ Firebase.');
 
-  const data = await authPost('/api/signals/next-number', { sessionId: authState.sessionId });
+  const data = await authPost('/api/signals/next-number', { sessionId: authState.sessionId, deliveryId });
+  if (data.alreadySent) return null;
   const number = Number(data.number);
   if (!Number.isFinite(number) || number <= 0) {
     throw new Error('Firebase không trả về STT kèo hợp lệ.');
@@ -2270,11 +2273,7 @@ function formatTradeSignalMessage(signal) {
     ``,
     `SL : ${formatTradePrice(signal.sl)} ⚔️`,
     ``,
-    `TP 1 : ${formatTradePrice(signal.tp1)} 🍀🍀`,
-    ``,
-    `TP 2 : ${formatTradePrice(signal.tp2)} 🍀🍀`,
-    ``,
-    `TP 3 : ${formatTradePrice(signal.tp3)} 🍀🍀`,
+    telegramTargets(signal).map((name, n) => `TP ${n + 1} : ${formatTradePrice(signal[name.toLowerCase()])} 🍀🍀`).join('\n\n'),
   ].join('\n');
 }
 function formatTelegramOpenMessage(signal) {
@@ -2298,19 +2297,21 @@ function formatTelegramCloseMessage(signal, result, price) {
   const isBreakEven = resultText === 'BE';
   const targetKey = resultText.toLowerCase();
   const targetPrice = isWin ? Number(signal[targetKey]) : isBreakEven ? Number(signal.entry) : Number(signal.sl);
+  const targets = telegramTargets(signal);
+  const nextTarget = isWin ? targets[targets.indexOf(resultText) + 1] : null;
   const targetProfit = isWin ? telegramProfitLine(signal, targetPrice, true) : '';
   const followUp = resultText === 'TP1'
     ? [
       targetProfit,
       `🔒 Cân nhắc chốt một phần hoặc kéo cắt lỗ về vùng entry: ${formatEntryRange(signal)}`,
     ].join('\n')
-    : resultText === 'TP2'
+    : nextTarget
       ? [
         targetProfit,
-        `📍 Cân nhắc chốt thêm một phần, phần còn lại quan sát TP3: ${formatTradePrice(signal.tp3)}`,
+        `📍 Cân nhắc chốt thêm một phần, phần còn lại quan sát ${nextTarget}: ${formatTradePrice(signal[nextTarget.toLowerCase()])}`,
       ].join('\n')
-      : resultText === 'TP3'
-        ? [targetProfit, '🏁 Hoàn tất đủ 3 mục tiêu chốt lãi.'].join('\n')
+      : isWin
+        ? [targetProfit, `🏁 Hoàn tất đủ ${targets.length} mục tiêu chốt lãi.`].join('\n')
         : isBreakEven
           ? '🟡 Giá quay về điểm vào sau TP1, kèo đã hòa vốn.'
           : '';
@@ -2379,7 +2380,11 @@ async function doActivateTelegramSignal(signal, levels) {
 
   let reservedNumber;
   try {
-    reservedNumber = await reserveTelegramSignalNumberFromFirebase();
+    reservedNumber = await reserveTelegramSignalNumberFromFirebase(`open:${signal.id}`);
+    if (!reservedNumber) {
+      el.status.textContent = 'Kèo này đã được gửi lên Telegram rồi.';
+      return true;
+    }
   } catch (error) {
     console.warn(error);
     el.status.textContent = `Không lấy được STT kèo từ Firebase: ${error.message}`;
@@ -2445,7 +2450,7 @@ function normalizeTelegramTpHits(tpHits) {
 
 function nextPendingTelegramTarget(signal) {
   signal.tpHits = normalizeTelegramTpHits(signal.tpHits);
-  const nextName = TELEGRAM_TP_ORDER[signal.tpHits.length];
+  const nextName = telegramTargets(signal)[signal.tpHits.length];
   if (!nextName) return null;
 
   const key = nextName.toLowerCase();
@@ -2518,10 +2523,10 @@ async function checkTelegramSignalPrice(price) {
             signal.sl = signal.entry;
             signal.breakEvenMoved = true;
           }
-          if (target.name === 'TP3') {
+          if (target.name === telegramTargets(signal).at(-1)) {
             signal.closed = true;
             signal.closedAt = Date.now();
-            signal.closeResult = 'TP3';
+            signal.closeResult = target.name;
           }
           changed = true;
         }
@@ -2664,9 +2669,9 @@ function buildTradeSignal(candles, markers, levels) {
   const strategyLabel = tradeMarker.strategyLabel || 'KSI';
   const markerEntry = Number(tradeMarker.entry);
   const entry = Number.isFinite(markerEntry) ? markerEntry : candle.close;
-  const tradeLevels = tradeLevelsFromEntry(entry, isBuy);
+  const tradeLevels = tradeLevelsFromEntry(entry, isBuy, tradeMarker.stopMove);
   if (!tradeLevels) return null;
-  const { entryLow, entryHigh, entryText, sl, tp1, tp2, tp3 } = tradeLevels;
+  const { entryLow, entryHigh, entryText, sl } = tradeLevels;
   const risk = Math.abs(entry - sl);
   const near = nearestLevel(levels);
   const diamondLineNote = Number.isFinite(Number(tradeMarker.diamondLinePrice))
@@ -2692,9 +2697,7 @@ function buildTradeSignal(candles, markers, levels) {
     entryHigh,
     entryText,
     sl,
-    tp1,
-    tp2,
-    tp3,
+    ...Object.fromEntries(telegramTargets(tradeLevels).map((name) => [name.toLowerCase(), tradeLevels[name.toLowerCase()]])),
     risk,
     entryZone,
     diamondLinePrice: tradeMarker.diamondLinePrice,

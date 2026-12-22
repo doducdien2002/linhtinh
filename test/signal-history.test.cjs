@@ -46,7 +46,7 @@ function arrowsAt({ candles, daily }, end) {
     trend: { enabled: false },
     levelsAt: computeSessionLevels(seen, days, '5m', 0),
   });
-  return markers.filter((marker) => /arrow/.test(marker.kind)).map((marker) => `${marker.time}|${marker.kind}|${marker.label}|${marker.grade}`);
+  return markers.filter((marker) => /arrow/.test(marker.kind)).map((marker) => `${marker.time}|${marker.kind}|${marker.label}|${marker.grade}|${marker.stopMove}`);
 }
 
 test('each candle uses the OP of its own session', () => {
@@ -59,6 +59,13 @@ test('each candle uses the OP of its own session', () => {
     }
   }
   assert.equal(levelsAt(candles.length - 1).op, computeLevels(candles, daily, '5m', 0).op);
+});
+
+test('the SL of every arrow is 10 to 15 away', () => {
+  const data = market();
+  const stops = arrowsAt(data, data.candles.length).map((arrow) => Number(arrow.split('|')[4]));
+  assert.ok(stops.length > 3);
+  for (const stop of stops) assert.ok(stop >= 10 && stop <= 15, String(stop));
 });
 
 test('an arrow never appears late, changes or disappears', () => {

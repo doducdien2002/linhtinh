@@ -617,6 +617,18 @@ function markerVolumeRatio(candles, index) {
   return base > 0 ? recent / base : 1;
 }
 
+// Distance from the entry to the SL of an arrow: 1 behind the high / low of the
+// last 12 candles, never less than 10 or more than 15. Only used for the trade
+// levels sent and shown; which arrows appear does not depend on it.
+function stopMoveOf(marker, candles) {
+  const entry = Number(marker.entry ?? candles[marker.index].close);
+  const recent = candles.slice(Math.max(0, marker.index - 11), marker.index + 1);
+  const behind = markerSignalSide(marker) === 'buy'
+    ? entry - Math.min(...recent.map((candle) => candle.low))
+    : Math.max(...recent.map((candle) => candle.high)) - entry;
+  return Math.round(clamp(behind + 1, 10, 15) * 100) / 100;
+}
+
 function gradeTradeMarkers(markers, candles) {
   const vnDay = (time) => Math.floor((Number(time) + VN_OFFSET_SECONDS) / 86400);
   const keptPerDay = new Map();
@@ -633,7 +645,7 @@ function gradeTradeMarkers(markers, candles) {
       keptPerDay.set(day, (keptPerDay.get(day) || 0) + 1);
       lastKeptIndex = marker.index;
     }
-    return { ...marker, grade: keep ? 'A' : 'B' };
+    return { ...marker, grade: keep ? 'A' : 'B', stopMove: stopMoveOf(marker, candles) };
   });
 }
 

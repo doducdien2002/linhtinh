@@ -1,6 +1,7 @@
-// How a sent signal ends (TP1-3, break-even, SL) and how many pips it made.
+// How a sent signal ends (TP1-5, break-even, SL) and how many pips it made.
 // Server only: listed in blockedFileNames of server.js.
-const TP_ORDER = ['TP1', 'TP2', 'TP3'];
+const TP_ORDER = ['TP1', 'TP2', 'TP3', 'TP4', 'TP5'];
+const TP_MOVES = [5, 10, 15, 20, 30]; // giá from the entry; same as TRADE_TP_MOVES in app.js
 const INTERVAL_SECONDS = { '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400, '1d': 86400 };
 
 const minuteOf = (ms) => Math.floor(ms / 60000) * 60;
@@ -8,6 +9,12 @@ const minuteOf = (ms) => Math.floor(ms / 60000) * 60;
 function normalizeTpHits(tpHits) {
   const names = new Set((Array.isArray(tpHits) ? tpHits : []).map((item) => String(item || '').toUpperCase()));
   const missing = TP_ORDER.findIndex((name) => !names.has(name));
+  return TP_ORDER.slice(0, missing === -1 ? TP_ORDER.length : missing);
+}
+
+// The TPs a signal has: older ones stop at TP3.
+function signalTargets(signal) {
+  const missing = TP_ORDER.findIndex((name) => !Number.isFinite(parseFloat(signal?.[name.toLowerCase()])));
   return TP_ORDER.slice(0, missing === -1 ? TP_ORDER.length : missing);
 }
 
@@ -34,6 +41,7 @@ function monitorStart(signal, nowMs = Date.now()) {
 function advanceSignal(signal, bars, nowMs = Date.now()) {
   const isBuy = isBuySignal(signal);
   const entry = Number(signal.entry);
+  const targets = signalTargets(signal);
   const tpHits = normalizeTpHits(signal.tpHits);
   const from = monitorStart(signal, nowMs);
   const updates = { monitorBar: from };
@@ -54,8 +62,8 @@ function advanceSignal(signal, bars, nowMs = Date.now()) {
       Object.assign(updates, { closed: true, closedAt: nowMs, closeResult: result });
       break;
     }
-    while (tpHits.length < TP_ORDER.length) {
-      const name = TP_ORDER[tpHits.length];
+    while (tpHits.length < targets.length) {
+      const name = targets[tpHits.length];
       const target = Number(signal[name.toLowerCase()]);
       if (!Number.isFinite(target) || (isBuy ? best < target : best > target)) break;
       tpHits.push(name);
@@ -68,8 +76,8 @@ function advanceSignal(signal, bars, nowMs = Date.now()) {
         Object.assign(updates, { sl, breakEvenMoved: true, breakEvenBar });
       }
     }
-    if (tpHits.length === TP_ORDER.length) {
-      Object.assign(updates, { closed: true, closedAt: nowMs, closeResult: 'TP3' });
+    if (targets.length && tpHits.length >= targets.length) {
+      Object.assign(updates, { closed: true, closedAt: nowMs, closeResult: targets.at(-1) });
       break;
     }
   }
@@ -98,19 +106,35 @@ function mergeSignalProgress(saved, incoming, nowMs = Date.now()) {
   return merged;
 }
 
-// Pips of a signal closed in three equal parts, one at each TP, with the stop
+// Pips of a signal closed in equal parts, one at each TP, with the stop
 // moved to the entry after TP1. 1 giá = 10 pip. Spread is not included.
 // While it is still open only the parts already closed count.
 function signalResultPips(signal) {
   const direction = isBuySignal(signal) ? 1 : -1;
   const pipsAt = (level) => (Number(level) - Number(signal.entry)) * direction * 10;
-  const hits = normalizeTpHits(signal.tpHits);
-  let pips = hits.reduce((sum, name) => sum + pipsAt(signal[name.toLowerCase()]) / 3, 0);
+  const targets = signalTargets(signal);
+  const hits = normalizeTpHits(signal.tpHits).slice(0, targets.length);
+  let pips = hits.reduce((sum, name) => sum + pipsAt(signal[name.toLowerCase()]) / targets.length, 0);
   if (signal.closed && signal.closeResult === 'SL') {
     const stop = hits.length ? signal.sl : signal.originalSl ?? signal.sl;
-    pips += (pipsAt(stop) * (3 - hits.length)) / 3;
+    pips += (pipsAt(stop) * (targets.length - hits.length)) / targets.length;
   }
   return pips;
 }
 
-module.exports = { advanceSignal, mergeSignalProgress, monitorStart, normalizeTpHits, signalResultPips };
+// Entry zone of 4, SL 10-15 (stopMove of the arrow, see indicator-engine.js)
+// and the TPs of TP_MOVES from the entry (1 giá = 10 pip).
+// Same rule as tradeLevelsFromEntry in app.js.
+function tradeLevels(entry, isBuy, stopMove = 11) {
+  const step = isBuy ? 1 : -1;
+  const entryFar = entry - step * 4;
+  return {
+    entryLow: Math.min(entry, entryFar),
+    entryHigh: Math.max(entry, entryFar),
+    entryFar,
+    sl: entry - step * stopMove,
+    ...Object.fromEntries(TP_MOVES.map((move, n) => [`tp${n + 1}`, entry + step * move])),
+  };
+}
+
+module.exports = { advanceSignal, mergeSignalProgress, monitorStart, normalizeTpHits, signalResultPips, signalTargets, tradeLevels };
