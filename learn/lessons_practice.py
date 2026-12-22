@@ -35,7 +35,6 @@ def lesson_broker_safety():
         step(drop + 2, 'Ví dụ Exness, VT Markets, GTC đều có công ty được cấp phép tốt, nhưng tài khoản người Việt thường mở ở công ty con tại Seychelles, Mauritius hay Vanuatu: được bảo vệ ít hơn. Xem tên công ty ghi trên hợp đồng của BẠN.'),
         step(drop + 3, 'Nạp ít, RÚT THỬ trước. Sàn ma thường cho số dư tăng đẹp nhưng không rút được, hoặc đòi "phí mở khóa" mới cho rút.'),
         step(drop + 4, 'Không đưa mật khẩu, mã OTP cho ai. Không nhận "ủy thác", không cho người khác giao dịch hộ tài khoản của mình.', hold=4),
-        step(ch.i(), 'Lưu ý: giao dịch vàng qua sàn nước ngoài chưa được cấp phép tại Việt Nam. Rủi ro mất tiền, kể cả do sàn, là của người giao dịch.', hold=5),
     ]
     vid = video(ch, steps, start='2026-12-12T19:00')
     q = Chart(302, warmup=4)
