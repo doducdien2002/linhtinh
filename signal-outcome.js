@@ -113,4 +113,21 @@ function signalResultPips(signal) {
   return pips;
 }
 
-module.exports = { advanceSignal, mergeSignalProgress, monitorStart, normalizeTpHits, signalResultPips };
+// Entry zone of 4, SL 10 (1 giá = 10 pip). TP1-3 come with the arrow
+// (takeProfits, see takeProfitTargets in indicator-engine.js), else 5/10/15.
+// Same rule as tradeLevelsFromEntry in app.js.
+function tradeLevels(entry, isBuy, takeProfits = []) {
+  const step = isBuy ? 1 : -1;
+  const entryFar = entry - step * 4;
+  return {
+    entryLow: Math.min(entry, entryFar),
+    entryHigh: Math.max(entry, entryFar),
+    entryFar,
+    sl: entry - step * 10,
+    tp1: takeProfits[0]?.price ?? entry + step * 5,
+    tp2: takeProfits[1]?.price ?? entry + step * 10,
+    tp3: takeProfits[2]?.price ?? entry + step * 15,
+  };
+}
+
+module.exports = { advanceSignal, mergeSignalProgress, monitorStart, normalizeTpHits, signalResultPips, tradeLevels };

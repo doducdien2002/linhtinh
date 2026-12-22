@@ -6,7 +6,7 @@ const { tv } = require('tradingview-api-adapter');
 const { computeLevels, computeSessionLevels, computeIndicators } = require('./indicator-engine');
 const { createProfileService } = require('./volume-profile');
 const {
-  advanceSignal, mergeSignalProgress, monitorStart, normalizeTpHits, signalResultPips,
+  advanceSignal, mergeSignalProgress, monitorStart, normalizeTpHits, signalResultPips, tradeLevels,
 } = require('./signal-outcome');
 const { lessonsFor, canHearAudio } = require('./learn-access');
 const symbolCatalog = require('./symbol-catalog');
@@ -1729,6 +1729,22 @@ async function reserveTelegramSignalNumber(ownerId) {
   });
 }
 
+// Gives back a number that no message used, unless a later one was taken.
+async function releaseTelegramSignalNumber({ number, dateKey }) {
+  const ref = signalNumberCounterDoc(dateKey);
+  await requireFirestore().runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    if (Number(snapshot.data()?.lastNumber) !== number) return;
+    transaction.set(ref, { lastNumber: number - 1, updatedAt: nowIso() }, { merge: true });
+  });
+}
+
+async function telegramAlreadySent(deliveryId) {
+  const id = String(deliveryId || '').trim().slice(0, 180);
+  if (!id) return false;
+  return (await requireFirestore().collection(telegramDeliveriesCollectionName).doc(deliveryDocumentId(id)).get()).exists;
+}
+
 function normalizeTradeSignal(input) {
   const signal = input && typeof input === 'object' ? input : {};
   const id = signalDocumentId(signal);
@@ -1785,6 +1801,10 @@ async function handleTradeSignals(req, res, url) {
     const db = requireFirestore();
 
     if (url.pathname === '/api/signals/next-number') {
+      if (await telegramAlreadySent(payload.deliveryId)) {
+        sendJson(res, 200, { ok: true, alreadySent: true });
+        return;
+      }
       const reserved = await reserveTelegramSignalNumber(auth.user.id);
       sendJson(res, 200, { ok: true, ...reserved });
       return;
@@ -2094,25 +2114,12 @@ function tradingViewSymbol(symbol) {
 const SIGNAL_SCAN_SYMBOL = 'XAUUSD';
 const SIGNAL_SCAN_INTERVAL = '5m';
 const SIGNAL_SCAN_SECONDS = 300;
-const TRADE_ENTRY_RANGE_MOVE = 4;
-const TRADE_SL_BUFFER_MOVE = 7;
 let lastSignalScanBucket = null;
 let signalScanRunning = false;
 
-function signalTradeLevels(entry, isBuy) {
-  const entryLow = isBuy ? entry - TRADE_ENTRY_RANGE_MOVE : entry;
-  const entryHigh = isBuy ? entry : entry + TRADE_ENTRY_RANGE_MOVE;
-  const base = isBuy ? entryHigh : entryLow;
-  const step = isBuy ? 1 : -1;
-  return {
-    entryText: isBuy
-      ? `${formatAlertPrice(entryHigh)} - ${formatAlertPrice(entryLow)}`
-      : `${formatAlertPrice(entryLow)} - ${formatAlertPrice(entryHigh)}`,
-    sl: isBuy ? entryLow - TRADE_SL_BUFFER_MOVE : entryHigh + TRADE_SL_BUFFER_MOVE,
-    tp1: base + step * 5,
-    tp2: base + step * 10,
-    tp3: base + step * 15,
-  };
+function signalTradeLevels(entry, isBuy, takeProfits) {
+  const levels = tradeLevels(entry, isBuy, takeProfits);
+  return { ...levels, entryText: `${formatAlertPrice(entry)} - ${formatAlertPrice(levels.entryFar)}` };
 }
 
 // Telegram: the same message the chart's signal panel sends, posted by the
@@ -2126,19 +2133,11 @@ function formatTelegramPrice(value) {
 
 async function postSignalToTelegram(db, marker, isBuy, entry) {
   const signalId = `${marker.kind}:${marker.strategy || 'ksi'}:${marker.time}`;
-  const entryLow = isBuy ? entry - TRADE_ENTRY_RANGE_MOVE : entry;
-  const entryHigh = isBuy ? entry : entry + TRADE_ENTRY_RANGE_MOVE;
-  const base = isBuy ? entryHigh : entryLow;
-  const step = isBuy ? 1 : -1;
-  const levels = {
-    sl: isBuy ? entryLow - TRADE_SL_BUFFER_MOVE : entryHigh + TRADE_SL_BUFFER_MOVE,
-    tp1: base + step * 5,
-    tp2: base + step * 10,
-    tp3: base + step * 15,
-  };
-  const entryText = isBuy
-    ? `${formatTelegramPrice(entryHigh)} - ${formatTelegramPrice(entryLow)}`
-    : `${formatTelegramPrice(entryLow)} - ${formatTelegramPrice(entryHigh)}`;
+  // Checked before taking a number, so numbers have no holes.
+  if (await telegramAlreadySent(`open:${signalId}`)) return;
+  const { entryLow, entryHigh, entryFar, ...levels } = tradeLevels(entry, isBuy, marker.takeProfits);
+  const tpNote = (n) => (marker.takeProfits?.[n]?.name ? ` (${marker.takeProfits[n].name})` : '');
+  const entryText = `${formatTelegramPrice(entry)} - ${formatTelegramPrice(entryFar)}`;
   const reserved = await reserveTelegramSignalNumber(SERVER_SIGNAL_OWNER_ID);
   const text = [
     `⚡️ [KÈO ${reserved.number}] ${isBuy ? 'BUY' : 'SELL'}`,
@@ -2147,15 +2146,25 @@ async function postSignalToTelegram(db, marker, isBuy, entry) {
     '',
     `SL : ${formatTelegramPrice(levels.sl)} ⚔️`,
     '',
-    `TP 1 : ${formatTelegramPrice(levels.tp1)} 🍀🍀`,
+    `TP 1 : ${formatTelegramPrice(levels.tp1)}${tpNote(0)} 🍀🍀`,
     '',
-    `TP 2 : ${formatTelegramPrice(levels.tp2)} 🍀🍀`,
+    `TP 2 : ${formatTelegramPrice(levels.tp2)}${tpNote(1)} 🍀🍀`,
     '',
-    `TP 3 : ${formatTelegramPrice(levels.tp3)} 🍀🍀`,
+    `TP 3 : ${formatTelegramPrice(levels.tp3)}${tpNote(2)} 🍀🍀`,
   ].join('\n');
   if (process.env.SIGNAL_SCAN_TEST === '1') console.log(text);
-  const delivery = await deliverTelegramText(text, `open:${signalId}`);
-  if (delivery?.deduplicated) return;
+  let delivery;
+  try {
+    delivery = await deliverTelegramText(text, `open:${signalId}`);
+  } catch (error) {
+    // Refused by Telegram, so nobody saw this number: the next signal takes it.
+    if (/^(Telegram returned|Missing )/.test(error.message)) await releaseTelegramSignalNumber(reserved);
+    throw error;
+  }
+  if (delivery?.deduplicated) {
+    await releaseTelegramSignalNumber(reserved);
+    return;
+  }
   const signal = normalizeTradeSignal({
     id: signalId,
     number: reserved.number,
@@ -2325,12 +2334,19 @@ async function scanForNewSignal() {
     ]);
     const closed = candles.filter((candle) => candle.time + SIGNAL_SCAN_SECONDS <= nowSeconds);
     if (closed.length < 300) throw new Error('not enough candles');
+    // The newest candle can reach the feed a little late: try again for a minute,
+    // or its arrow would never be sent. A longer hole means the market is closed.
+    const missing = (bucket - 1) * SIGNAL_SCAN_SECONDS - closed.at(-1).time;
+    if (missing > 0 && missing <= 3600 && nowSeconds % SIGNAL_SCAN_SECONDS < 60) return;
     lastSignalScanBucket = bucket;
 
     const levels = computeLevels(closed, daily, SIGNAL_SCAN_INTERVAL, 0);
     const { markers } = computeIndicators(closed, levels, {
       interval: SIGNAL_SCAN_INTERVAL,
       hideDiamondSignals: true,
+      // Only what the chart draws by default: no "OK" / ADD arrows.
+      hideProbabilitySignals: true,
+      hideAddSignals: true,
       levelsAt: computeSessionLevels(closed, daily, SIGNAL_SCAN_INTERVAL, 0),
     });
     const marker = [...markers].reverse().find((item) => (
@@ -2347,7 +2363,7 @@ async function scanForNewSignal() {
     if (!testMode && (await broadcastRef.get()).exists) return;
 
     const entry = Number.isFinite(Number(marker.entry)) ? Number(marker.entry) : closed.at(-1).close;
-    const trade = signalTradeLevels(entry, isBuy);
+    const trade = signalTradeLevels(entry, isBuy, marker.takeProfits);
     // A signal that already ran (price reached SL or TP1 since the signal
     // candle closed) is not sent: it is too late to enter.
     const after = candles.filter((candle) => candle.time > marker.time);

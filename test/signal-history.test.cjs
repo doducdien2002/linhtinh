@@ -36,7 +36,7 @@ function market() {
   return { candles, daily };
 }
 
-function arrowsAt({ candles, daily }, end) {
+function markersAt({ candles, daily }, end) {
   const seen = candles.slice(0, end);
   const days = daily.filter((day) => day.time <= seen.at(-1).time);
   const { markers } = computeIndicators(seen, computeLevels(seen, days, '5m', 0), {
@@ -46,8 +46,40 @@ function arrowsAt({ candles, daily }, end) {
     trend: { enabled: false },
     levelsAt: computeSessionLevels(seen, days, '5m', 0),
   });
-  return markers.filter((marker) => /arrow/.test(marker.kind)).map((marker) => `${marker.time}|${marker.kind}|${marker.label}|${marker.grade}`);
+  return markers.filter((marker) => /arrow/.test(marker.kind));
 }
+
+const arrowsAt = (data, end) => markersAt(data, end)
+  .map((marker) => `${marker.time}|${marker.kind}|${marker.label}|${marker.grade}|${marker.crowded}|${JSON.stringify(marker.takeProfits)}`);
+
+test('arrows keep their distance', () => {
+  const data = market();
+  const base = markersAt(data, data.candles.length).filter((marker) => !/ADD/.test(marker.label));
+  const main = base.filter((marker) => marker.grade === 'A');
+  assert.ok(main.length > 1, String(main.length));
+  for (let i = 1; i < main.length; i += 1) assert.ok(main[i].index - main[i - 1].index >= 10);
+  for (let i = 1; i < main.length; i += 1) {
+    const last = main[i - 1];
+    const entry = data.candles[last.index].close;
+    const side = last.kind === 'buy-arrow' ? 1 : -1;
+    assert.ok(data.candles.slice(last.index + 1, main[i].index + 1).some((candle) => {
+      const best = side > 0 ? candle.high - entry : entry - candle.low;
+      const worst = side > 0 ? entry - candle.low : candle.high - entry;
+      return best >= 5 || worst >= 10;
+    }), `arrow ${i} came before the last one ran 5`);
+    const near = Math.abs(data.candles[main[i].index].close - entry) < 5;
+    assert.ok(!near || main[i].time - last.time >= 86400, `arrow ${i} repeats the last entry price`);
+  }
+  for (const marker of base) {
+    const step = marker.kind === 'buy-arrow' ? 1 : -1;
+    const moves = marker.takeProfits.map(({ price }) => (price - data.candles[marker.index].close) * step);
+    assert.ok(moves[0] >= 4.99 && moves[1] - moves[0] >= 2.98 && moves[2] - moves[1] >= 2.98 && moves[2] <= 20.01, String(moves));
+  }
+  const drawn = base.filter((marker) => !marker.crowded);
+  drawn.forEach((marker, i) => {
+    if (i && marker.grade === 'B') assert.ok(marker.index - drawn[i - 1].index >= 10);
+  });
+});
 
 test('each candle uses the OP of its own session', () => {
   const { candles, daily } = market();
@@ -74,4 +106,13 @@ test('an arrow never appears late, changes or disappears', () => {
     known = now;
   }
   assert.ok(known.length > 3, String(known.length));
+});
+
+test('a 3-condition arrow only sits on the 5th candle of its wave', () => {
+  const data = market();
+  const arrows = markersAt(data, data.candles.length).filter((marker) => marker.setupStart !== undefined);
+  assert.ok(arrows.length > 1, String(arrows.length));
+  for (const marker of arrows) assert.equal(marker.index - marker.setupStart, 4);
+  const waves = arrows.map((marker) => `${marker.kind}|${marker.cycleStart}`);
+  assert.equal(new Set(waves).size, waves.length);
 });

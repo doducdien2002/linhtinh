@@ -215,7 +215,7 @@ let hideProbabilitySignals = savedHiddenDefaultOn('hideProbabilitySignals');
 const hideDiamondSignals = true;
 // Off by default: only standard (grade A) BUY/SELL waves are drawn.
 let showWeakSignals = window.localStorage.getItem('showWeakSignals') === '1';
-const isShownSignal = (marker) => showWeakSignals || marker?.grade !== 'B';
+const isShownSignal = (marker) => marker?.grade !== 'B' || (showWeakSignals && !marker.crowded);
 let hiddenPriceLevels = new Set();
 let suppressNextSignalSend = false;
 let drawingTools = null;
@@ -299,7 +299,7 @@ const TELEGRAM_SIGNAL_STORAGE_KEY = 'craziiTelegramOpenSignals';
 const TELEGRAM_SIGNAL_MAX_OPEN = 10;
 const TELEGRAM_TP_ORDER = ['TP1', 'TP2', 'TP3'];
 const TRADE_ENTRY_RANGE_MOVE = 4;
-const TRADE_SL_BUFFER_MOVE = 7;
+const TRADE_SL_BUFFER_MOVE = 6; // SL 10 from the entry; same rule as signal-outcome.js
 const TRADE_SL_MOVE = TRADE_ENTRY_RANGE_MOVE + TRADE_SL_BUFFER_MOVE;
 const TRADE_TP_MIN_MOVE = 5;
 const TRADE_TP_MAX_MOVE = 15;
@@ -2192,7 +2192,7 @@ function formatEntryRange(signal) {
   return formatTradePrice(signal.entry);
 }
 
-function tradeLevelsFromEntry(entry, isBuy) {
+function tradeLevelsFromEntry(entry, isBuy, takeProfits = []) {
   const base = Number(entry);
   if (!Number.isFinite(base)) return null;
 
@@ -2206,16 +2206,17 @@ function tradeLevelsFromEntry(entry, isBuy) {
       ? `${formatTradePrice(entryHigh)} - ${formatTradePrice(entryLow)}`
       : `${formatTradePrice(entryLow)} - ${formatTradePrice(entryHigh)}`,
     sl: isBuy ? entryLow - TRADE_SL_BUFFER_MOVE : entryHigh + TRADE_SL_BUFFER_MOVE,
-    tp1: isBuy ? targetBase + TRADE_TP_MIN_MOVE : targetBase - TRADE_TP_MIN_MOVE,
-    tp2: isBuy ? targetBase + 10 : targetBase - 10,
-    tp3: isBuy ? targetBase + TRADE_TP_MAX_MOVE : targetBase - TRADE_TP_MAX_MOVE,
+    tp1: takeProfits[0]?.price ?? (isBuy ? targetBase + TRADE_TP_MIN_MOVE : targetBase - TRADE_TP_MIN_MOVE),
+    tp2: takeProfits[1]?.price ?? (isBuy ? targetBase + 10 : targetBase - 10),
+    tp3: takeProfits[2]?.price ?? (isBuy ? targetBase + TRADE_TP_MAX_MOVE : targetBase - TRADE_TP_MAX_MOVE),
   };
 }
 
-async function reserveTelegramSignalNumberFromFirebase() {
+async function reserveTelegramSignalNumberFromFirebase(deliveryId) {
   if (!authState.sessionId) throw new Error('Cần đăng nhập để lấy STT kèo từ Firebase.');
 
-  const data = await authPost('/api/signals/next-number', { sessionId: authState.sessionId });
+  const data = await authPost('/api/signals/next-number', { sessionId: authState.sessionId, deliveryId });
+  if (data.alreadySent) return null;
   const number = Number(data.number);
   if (!Number.isFinite(number) || number <= 0) {
     throw new Error('Firebase không trả về STT kèo hợp lệ.');
@@ -2263,6 +2264,7 @@ function saveTelegramSignalStates() {
 function formatTradeSignalMessage(signal) {
   const direction = signal.isBuy ? 'BUY' : 'SELL';
   const tradeLabel = signal.number ? `[KÈO ${signal.number}] ` : '';
+  const tpNote = (n) => (signal.tpNames?.[n] ? ` (${signal.tpNames[n]})` : '');
   return [
     `⚡️ ${tradeLabel}${direction}`,
     ``,
@@ -2270,11 +2272,11 @@ function formatTradeSignalMessage(signal) {
     ``,
     `SL : ${formatTradePrice(signal.sl)} ⚔️`,
     ``,
-    `TP 1 : ${formatTradePrice(signal.tp1)} 🍀🍀`,
+    `TP 1 : ${formatTradePrice(signal.tp1)}${tpNote(0)} 🍀🍀`,
     ``,
-    `TP 2 : ${formatTradePrice(signal.tp2)} 🍀🍀`,
+    `TP 2 : ${formatTradePrice(signal.tp2)}${tpNote(1)} 🍀🍀`,
     ``,
-    `TP 3 : ${formatTradePrice(signal.tp3)} 🍀🍀`,
+    `TP 3 : ${formatTradePrice(signal.tp3)}${tpNote(2)} 🍀🍀`,
   ].join('\n');
 }
 function formatTelegramOpenMessage(signal) {
@@ -2379,7 +2381,11 @@ async function doActivateTelegramSignal(signal, levels) {
 
   let reservedNumber;
   try {
-    reservedNumber = await reserveTelegramSignalNumberFromFirebase();
+    reservedNumber = await reserveTelegramSignalNumberFromFirebase(`open:${signal.id}`);
+    if (!reservedNumber) {
+      el.status.textContent = 'Kèo này đã được gửi lên Telegram rồi.';
+      return true;
+    }
   } catch (error) {
     console.warn(error);
     el.status.textContent = `Không lấy được STT kèo từ Firebase: ${error.message}`;
@@ -2664,7 +2670,7 @@ function buildTradeSignal(candles, markers, levels) {
   const strategyLabel = tradeMarker.strategyLabel || 'KSI';
   const markerEntry = Number(tradeMarker.entry);
   const entry = Number.isFinite(markerEntry) ? markerEntry : candle.close;
-  const tradeLevels = tradeLevelsFromEntry(entry, isBuy);
+  const tradeLevels = tradeLevelsFromEntry(entry, isBuy, tradeMarker.takeProfits);
   if (!tradeLevels) return null;
   const { entryLow, entryHigh, entryText, sl, tp1, tp2, tp3 } = tradeLevels;
   const risk = Math.abs(entry - sl);
@@ -2695,6 +2701,7 @@ function buildTradeSignal(candles, markers, levels) {
     tp1,
     tp2,
     tp3,
+    tpNames: (tradeMarker.takeProfits || []).map((item) => item.name),
     risk,
     entryZone,
     diamondLinePrice: tradeMarker.diamondLinePrice,
