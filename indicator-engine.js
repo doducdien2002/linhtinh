@@ -33,7 +33,7 @@ const CRAZII_LEVEL_RATIOS = {
 
 const ADD_SIGNAL_TP_MIN_MOVE = 5;
 const ADD_SIGNAL_TP_MAX_MOVE = 10;
-const TRADE_SL_MOVE = 10;
+const TRADE_SL_MOVE = 11;
 const TRADE_TP_MAX_MOVE = 15;
 const BEARISHNESS_SCALE = { min: -420, max: 20, extreme: -300 };
 let hideDiamondSignals = false;
@@ -597,21 +597,12 @@ function mergeTradeMarkers(baseMarkers, addMarkers, minAddGap = 2) {
 // Backtest on XAUUSD 1m/5m/15m (Dec 2026): ADD signals won ~31-37%, below the
 // 40% break-even of a 1.5:1 trade, so they are always 'B'. The rest need the
 // 4 setup/trigger candles to carry at least 80% of the volume of the 20 before,
-// must wait until price ran NEXT_SIGNAL_RUN from the previous 'A' arrow in its
-// favour, or hit its SL (an opposite arrow already waits for TP3 or SL, see
-// filterMarkersByOutcomeGap), must not sit within MIN_SIGNAL_GAP candles of it
-// (two arrows that close are one move) nor within NEXT_SIGNAL_RUN of its price
-// for a day (two entries at one price look like the same trade), and at most 8 are drawn per Vietnam
-// calendar day.
-// Weak arrows (not ADD) that close to any earlier arrow are `crowded`: the
-// chart never draws them, even with "show weaker waves". Each grade only depends on candles
+// must not sit within MIN_SIGNAL_GAP candles of the previous drawn arrow (two
+// arrows that close are one move), and at most 8 are drawn per Vietnam
+// calendar day. On 5m that leaves ~6 a day. Each grade only depends on candles
 // up to the signal, so an arrow never flips when new data arrives.
 const SIGNAL_MIN_VOLUME_RATIO = 0.8;
 const MIN_SIGNAL_GAP = 10;
-const NEXT_SIGNAL_RUN = 5; // TP1, in price
-// Longest wick against the arrow on its trigger candle, as a share of its range.
-// 0.3 dropped good 5th candles; on 47 days of M5, 0.5 gave the same result.
-const MAX_TRIGGER_WICK = 0.5;
 const DAILY_SIGNAL_CAP = 8;
 const VN_OFFSET_SECONDS = 7 * 3600;
 
@@ -626,86 +617,23 @@ function markerVolumeRatio(candles, index) {
   return base > 0 ? recent / base : 1;
 }
 
-// Price ran far enough from `last` (or stopped it out) by the candle `index`.
-function signalHasRun(last, candles, index) {
-  if (!last) return true;
-  const entry = Number(candles[last.index].close);
-  const isBuy = markerSignalSide(last) === 'buy';
-  return candles.slice(last.index + 1, index + 1).some((candle) => (
-    (isBuy ? candle.high - entry : entry - candle.low) >= NEXT_SIGNAL_RUN
-    || (isBuy ? entry - candle.low : candle.high - entry) >= TRADE_SL_MOVE
-  ));
-}
-
-// TP1-3 of an arrow, set just before the levels price often reacts at: OP, KTR,
-// pivots, swing highs/lows of the last day and round tens. TP1 is at least 5
-// (50 pips). With no level inside a TP's range, that TP is 5/10/15 as before.
-// Only uses what was known when the arrow's candle closed.
-const TP_DEFAULTS = [5, 10, 15];
-const TP_MAX_MOVES = [9, 14, 20];
-const TP_MIN_STEP = 3;
-const TP_BEFORE_LEVEL = 0.5;
-const TP_LEVEL_NAMES = {
-  op: 'OP', ktrPlus1: 'KTR+1', ktrPlus2: 'KTR+2', ktrPlus3: 'KTR+3', ktrMinus1: 'KTR-1', ktrMinus2: 'KTR-2', ktrMinus3: 'KTR-3', pivot1: 'Pivot 01', pivot2: 'Pivot 02', mlp: 'MLP',
-};
-
-function takeProfitTargets(candles, marker, levels) {
-  const entry = Number(marker.entry ?? candles[marker.index].close);
-  const step = markerSignalSide(marker) === 'buy' ? 1 : -1;
-  const marks = Object.entries(TP_LEVEL_NAMES)
-    .filter(([key]) => levels?.[key] !== null && levels?.[key] !== undefined)
-    .map(([key, name]) => ({ price: Number(levels[key]), name }));
-  for (let i = marker.index - 5; i >= Math.max(5, marker.index - 288); i -= 1) {
-    const around = candles.slice(i - 5, i + 6);
-    const { high, low } = candles[i];
-    if (step > 0 && around.every((candle) => candle.high <= high)) marks.push({ price: high, name: 'đỉnh cũ' });
-    if (step < 0 && around.every((candle) => candle.low >= low)) marks.push({ price: low, name: 'đáy cũ' });
-  }
-  if (entry >= 1000) {
-    const first = Math.floor(entry / 10) * 10;
-    for (let n = -3; n <= 3; n += 1) marks.push({ price: first + n * 10, name: 'mốc tròn' });
-  }
-  const moves = marks
-    .map(({ price, name }) => ({ move: (price - entry) * step - TP_BEFORE_LEVEL, name }))
-    .filter(({ move }) => move >= TP_DEFAULTS[0])
-    .sort((a, b) => a.move - b.move);
-  let last = 0;
-  return TP_DEFAULTS.map((standard, n) => {
-    const least = n ? last + TP_MIN_STEP : standard;
-    const found = moves.find(({ move }) => move >= least && move <= TP_MAX_MOVES[n]);
-    last = found ? found.move : Math.max(standard, least);
-    return { price: Math.round((entry + step * last) * 100) / 100, name: found?.name || '' };
-  });
-}
-
-function sameEntryPrice(last, marker, candles) {
-  return Boolean(last)
-    && candles[marker.index].time - candles[last.index].time < 86400
-    && Math.abs(candles[marker.index].close - candles[last.index].close) < NEXT_SIGNAL_RUN;
-}
-
 function gradeTradeMarkers(markers, candles) {
   const vnDay = (time) => Math.floor((Number(time) + VN_OFFSET_SECONDS) / 86400);
   const keptPerDay = new Map();
-  let lastKept = null;
-  let lastDrawnIndex = -Infinity;
+  let lastKeptIndex = -Infinity;
 
   return markers.map((marker) => {
     if (!markerSignalSide(marker)) return marker;
     const day = vnDay(marker.time);
     const keep = !isAddMarker(marker)
       && markerVolumeRatio(candles, marker.index) >= SIGNAL_MIN_VOLUME_RATIO
-      && (!lastKept || marker.index - lastKept.index >= MIN_SIGNAL_GAP)
-      && signalHasRun(lastKept, candles, marker.index)
-      && !sameEntryPrice(lastKept, marker, candles)
+      && marker.index - lastKeptIndex >= MIN_SIGNAL_GAP
       && (keptPerDay.get(day) || 0) < DAILY_SIGNAL_CAP;
     if (keep) {
       keptPerDay.set(day, (keptPerDay.get(day) || 0) + 1);
-      lastKept = marker;
+      lastKeptIndex = marker.index;
     }
-    const crowded = !keep && !isAddMarker(marker) && marker.index - lastDrawnIndex < MIN_SIGNAL_GAP;
-    if (!crowded && !isAddMarker(marker)) lastDrawnIndex = marker.index;
-    return { ...marker, grade: keep ? 'A' : 'B', crowded };
+    return { ...marker, grade: keep ? 'A' : 'B' };
   });
 }
 
@@ -1240,14 +1168,9 @@ function computeBuyConfluenceMarkers(candles, levels, { atrValues, ksi, bullishn
     };
   };
 
-  const seenCycles = new Set();
   for (let i = lookback - 1; i < candles.length; i += 1) {
     const setup = getSetup(i);
     if (!setup) continue;
-    // One chance per wave: the candle right after the first 4 (the 5th). If it
-    // fails a check below there is no arrow, not a later one on candle 6-11.
-    if (seenCycles.has(setup.cycleStart)) continue;
-    seenCycles.add(setup.cycleStart);
 
     const triggerIndex = i + 1;
     const candle = candles[triggerIndex];
@@ -1267,9 +1190,9 @@ function computeBuyConfluenceMarkers(candles, levels, { atrValues, ksi, bullishn
     // hiệu mua đỉnh (không có chỉ báo lực mua liên tục như bên sell nên dùng price action).
     const triggerRange = Math.max(candle.high - candle.low, Number.EPSILON);
     const triggerUpperWick = candle.high - Math.max(candle.open, candle.close);
-    const triggerToppingCandle = candle.close < candle.open || triggerUpperWick / triggerRange >= MAX_TRIGGER_WICK;
+    const triggerToppingCandle = candle.close < candle.open || triggerUpperWick / triggerRange >= 0.3;
 
-    if (breaksFirstCandle || tooExtended || triggerTurnedBearish || triggerToppingCandle) continue;
+    if (breaksFirstCandle || tooExtended || triggerTurnedBearish || triggerToppingCandle || rawMarkers.some((marker) => marker.cycleStart === setup.cycleStart)) continue;
 
     rawMarkers.push({
       index: triggerIndex,
@@ -1280,7 +1203,6 @@ function computeBuyConfluenceMarkers(candles, levels, { atrValues, ksi, bullishn
       kind: 'buy-arrow',
       color: COLORS.blinkGreen,
       cycleStart: setup.cycleStart,
-      setupStart: setup.index - lookback + 1,
       setupFirstLow: setup.firstLow,
       setupFirstHigh: setup.setupHigh,
     });
@@ -1332,14 +1254,9 @@ function computeSellConfluenceMarkers(candles, levels, { atrValues, ksi, bullish
     };
   };
 
-  const seenCycles = new Set();
   for (let i = lookback - 1; i < candles.length; i += 1) {
     const setup = getSetup(i);
     if (!setup) continue;
-    // One chance per wave: the candle right after the first 4 (the 5th). If it
-    // fails a check below there is no arrow, not a later one on candle 6-11.
-    if (seenCycles.has(setup.cycleStart)) continue;
-    seenCycles.add(setup.cycleStart);
 
     const triggerIndex = i + 1;
     const candle = candles[triggerIndex];
@@ -1366,9 +1283,9 @@ function computeSellConfluenceMarkers(candles, levels, { atrValues, ksi, bullish
     // mở cửa (nến xanh) hoặc bóng dưới dài — đối xứng với check "topping" bên buy.
     const triggerRange = Math.max(candle.high - candle.low, Number.EPSILON);
     const triggerLowerWick = Math.min(candle.open, candle.close) - candle.low;
-    const triggerBottomingCandle = candle.close > candle.open || triggerLowerWick / triggerRange >= MAX_TRIGGER_WICK;
+    const triggerBottomingCandle = candle.close > candle.open || triggerLowerWick / triggerRange >= 0.3;
 
-    if (breaksFirstCandle || tooExtended || triggerTurnedBullish || momentumEasing || triggerBottomingCandle) continue;
+    if (breaksFirstCandle || tooExtended || triggerTurnedBullish || momentumEasing || triggerBottomingCandle || rawMarkers.some((marker) => marker.cycleStart === setup.cycleStart)) continue;
 
     rawMarkers.push({
       index: triggerIndex,
@@ -1379,7 +1296,6 @@ function computeSellConfluenceMarkers(candles, levels, { atrValues, ksi, bullish
       kind: 'sell-arrow',
       color: COLORS.candleDown,
       cycleStart: setup.cycleStart,
-      setupStart: setup.index - lookback + 1,
       setupFirstHigh: setup.firstHigh,
       setupFirstLow: setup.setupLow,
     });
@@ -1741,9 +1657,7 @@ function computeIndicators(candles, levels, options = {}) {
   const markers = gradeTradeMarkers(
     [...diamondMarkers, ...visibleTradeMarkers, ...diamondLineTradeMarkers].sort((a, b) => a.index - b.index),
     candles,
-  ).map((marker) => (markerSignalSide(marker)
-    ? { ...marker, takeProfits: takeProfitTargets(candles, marker, context.levelsAt(marker.index)) }
-    : marker));
+  );
 
   // New RT candles, price leaving a zone and the trend structure are decided on
   // closed candles only: the forming candle can still change. Like Nosd, the

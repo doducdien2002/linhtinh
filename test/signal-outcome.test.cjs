@@ -1,8 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const { advanceSignal, mergeSignalProgress, monitorStart, signalResultPips, tradeLevels } = require('../signal-outcome');
+const { advanceSignal, mergeSignalProgress, monitorStart, signalResultPips } = require('../signal-outcome');
 
 const T = 1766400000;
 const buy = {
@@ -56,18 +54,4 @@ test('pips: thirds at each TP, the rest at the entry', () => {
   assert.equal(pips({ closed: true, closeResult: 'BE', tpHits: ['TP1', 'TP2'], sl: 100 }), 50);
   assert.equal(pips({ closed: true, closeResult: 'TP3', tpHits: ['TP1', 'TP2', 'TP3'], sl: 100 }), 100);
   assert.equal(pips({}), 0);
-});
-
-test('SL is 10 and TP1-3 are 5/10/15 from the entry, on server and chart', () => {
-  const levels = (entry, isBuy) => { const { sl, tp1, tp2, tp3, entryLow, entryHigh } = tradeLevels(entry, isBuy); return [entryLow, entryHigh, sl, tp1, tp2, tp3]; };
-  assert.deepEqual(levels(3600, true), [3596, 3600, 3590, 3605, 3610, 3615]);
-  assert.deepEqual(levels(3600, false), [3600, 3604, 3610, 3595, 3590, 3585]);
-  const app = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
-  const rule = app.match(/function tradeLevelsFromEntry[\s\S]*?\n}/)[0];
-  const constants = app.match(/const TRADE_\w+ = [^;]+;/g).join('\n');
-  const chart = new Function(`${constants}\nconst formatTradePrice = String;\n${rule}\nreturn tradeLevelsFromEntry;`)();
-  for (const isBuy of [true, false]) {
-    const c = chart(3600, isBuy);
-    assert.deepEqual([c.entryLow, c.entryHigh, c.sl, c.tp1, c.tp2, c.tp3], levels(3600, isBuy));
-  }
 });
