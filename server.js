@@ -7,6 +7,7 @@ const { computeLevels, computeSessionLevels, computeIndicators, computeRtZones }
 const { RT_ALERT_FRAMES, rtOrder, rtOrderMessage, createRtWatcher } = require('./rt-alerts');
 const { createRtJournal } = require('./rt-journal');
 const { createAvatars } = require('./avatars');
+const { cleanOrder, manualOrderMessage } = require('./manual-orders');
 const { createProfileService } = require('./volume-profile');
 const {
   advanceSignal, mergeSignalProgress, monitorStart, normalizeTpHits, signalResultPips, signalTargets, tradeLevels,
@@ -83,6 +84,7 @@ const blockedFileNames = new Set([
   'rt-alerts.js',
   'rt-journal.js',
   'avatars.js',
+  'manual-orders.js',
   'client-code.js',
   'signal-feed.js',
   'auth-sessions.js',
@@ -2570,6 +2572,27 @@ async function readReplyTo(payload) {
   return { replyTo: id };
 }
 
+// An admin's order: numbered, saved in the box, sent to the phones, followed.
+async function createManualOrder(payload, user) {
+  let market;
+  try {
+    market = (await fetchMonitorBars(RT_ALERT_SYMBOL, Math.floor(Date.now() / 1000) - 60)).bars.at(-1).close;
+  } catch (error) {
+    throw sessionError(503, 'Chưa lấy được giá vàng, thử lại sau ít giây nhé.');
+  }
+  const order = cleanOrder(payload.order, market);
+  const note = String(payload.text || '').trim();
+  const { image } = note || payload.image ? cleanPost(payload) : { image: '' };
+  const id = createId('post');
+  const saved = await rtJournal.add(id, order, RT_ALERT_SYMBOL);
+  order.number = saved.number;
+  const card = { ...rtCardOrder(saved), tpHits: [], result: '' };
+  const post = await signalFeed.add({ id, kind: 'admin', text: note, author: 'Admin', authorId: user.id, order: card }, image);
+  await pushToSignalMembers({ ...manualOrderMessage(order, RT_ALERT_SYMBOL, note), requireInteraction: true }, `rt:${id}`)
+    .catch((error) => console.warn(`Order push failed: ${error.message}`));
+  return { post: await viewFeedPost(post, user.id) };
+}
+
 async function runSignalFeedAction(action, payload, user) {
   const isAdmin = user.role === 'admin';
   const settings = await loadSignalBoxSettings();
@@ -2613,8 +2636,18 @@ async function runSignalFeedAction(action, payload, user) {
     return { post: await viewFeedPost(post, user.id), sent };
   }
 
+  if (action === 'order') {
+    if (!isAdmin) throw sessionError(403, 'Chỉ admin tạo lệnh được.');
+    return createManualOrder(payload, user);
+  }
+
   const id = String(payload.id || '');
   if (!/^[\w-]{1,120}$/.test(id)) throw sessionError(400, 'Không tìm thấy tin này.');
+  if (action === 'cancel-order') {
+    if (!isAdmin) throw sessionError(403, 'Chỉ admin hủy lệnh được.');
+    if (!await rtJournal.cancel(id)) throw sessionError(409, 'Lệnh này đã khớp hoặc đã đóng, không hủy được nữa.');
+    return {};
+  }
   const feed = id.startsWith('msg_') ? memberChat : signalFeed;
   if (action === 'image') {
     const image = await feed.image(id);
@@ -2631,9 +2664,12 @@ async function runSignalFeedAction(action, payload, user) {
       // Admins edit any admin message; nobody rewrites what a member said.
       const allowed = post.kind === 'admin' ? isAdmin : post.kind === 'member' && own && canPost;
       if (!allowed) throw sessionError(403, 'Bạn không sửa được tin này.');
+      if (post.order) throw sessionError(400, 'Lệnh đã gửi thì không sửa được. Hãy hủy rồi tạo lệnh mới.');
       return { post: await viewFeedPost(await feed.edit(id, payload), user.id) };
     }
     if (!isAdmin && !own) throw sessionError(403, 'Bạn không xóa được tin này.');
+    // An order that already runs is still counted; one that waits must not go on unseen.
+    if (post.order?.manual) await rtJournal.cancel(id);
     await feed.remove(id);
     return {};
   }
@@ -2675,7 +2711,8 @@ const onRtPrice = (price) => {
 };
 
 // Every order is followed to its last TP or its SL (rt-journal.js).
-const rtPostId = (orderId) => `rt-${orderId.replace(/:/g, '-')}`;
+// An admin's order has the id of its message.
+const rtPostId = (orderId) => (orderId.startsWith('post_') ? orderId : `rt-${orderId.replace(/:/g, '-')}`);
 const rtJournal = createRtJournal({
   requireDb: requireFirestore,
   ordersName: process.env.FIRESTORE_RT_ORDERS_COLLECTION || 'craziiRtOrders',
@@ -2693,7 +2730,9 @@ const rtCardOrder = (order) => ({
   entry: order.entry,
   entryFar: order.entryFar,
   sl: order.originalSl,
-  tps: [order.tp1, order.tp2, order.tp3],
+  tps: [order.tp1, order.tp2, order.tp3].filter(Number.isFinite),
+  manual: order.manual === true,
+  pending: order.pending === true,
 });
 
 async function pushToSignalMembers(notification, deliveryId) {
@@ -2733,8 +2772,8 @@ function checkRtOrders() {
 const rtAdopted = new Set();
 async function adoptRtOrders() {
   const posts = [...await signalFeed.list()].reverse();
-  for (const { id, order, createdAt } of posts) {
-    if (!order || order.number || rtAdopted.has(id)) continue;
+  for (const { id, kind, order, createdAt } of posts) {
+    if (kind !== 'rt' || !order || order.number || rtAdopted.has(id)) continue;
     if (rtJournal.dayOf(Date.parse(createdAt)) < rtJournal.finishedDay()) continue;
     await rtJournal.add(id.replace(/^rt-/, '').replace(/-/g, ':'), order, RT_ALERT_SYMBOL, Date.parse(createdAt));
     rtAdopted.add(id);

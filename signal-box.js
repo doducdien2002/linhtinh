@@ -34,6 +34,9 @@
   const askPush = panel.querySelector('.sb-ask-push');
   const fab = document.querySelector('#signalBoxFab');
   const viewer = document.querySelector('#signalBoxViewer');
+  const newOrder = form.querySelector('.sb-new-order');
+  const orderDialog = document.querySelector('#orderDialog');
+  const orderForm = orderDialog.querySelector('form');
   const SEEN_KEY = 'craziiSignalBoxSeen';
   const MAX_IMAGE = 880000; // characters, just under the server's limit
   const GROUP_MS = 5 * 60 * 1000; // messages this close, by one sender, are one group
@@ -109,7 +112,7 @@
     const card = node('div', 'sb-order');
     const price = (value) => Number(value).toFixed(1);
     const head = node('div', 'sb-order-head');
-    head.append(node('b', '', order.side), node('span', '', order.number ? `XAUUSD · Lệnh ${order.number}` : 'XAUUSD'), node('em', '', 'RT M30'));
+    head.append(node('b', '', order.side), node('span', '', order.number ? `XAUUSD · Lệnh ${order.number}` : 'XAUUSD'), node('em', '', order.manual ? 'Admin' : 'RT M30'));
     const levels = node('dl');
     const hits = order.tpHits || [];
     const level = (label, value, className) => {
@@ -117,14 +120,16 @@
       cell.append(node('dt', '', label), node('dd', '', value));
       levels.append(cell);
     };
-    level('Entry', `${price(order.entry)} – ${price(order.entryFar)}`, 'entry');
+    level('Entry', order.manual ? price(order.entry) : `${price(order.entry)} – ${price(order.entryFar)}`, 'entry');
     level('SL', price(order.sl), order.result === 'SL' ? 'sl hit' : 'sl');
     order.tps.forEach((tp, index) => level(`TP${index + 1}`, price(tp), hits.includes(`TP${index + 1}`) ? 'tp hit' : 'tp'));
     card.append(head, levels);
     let status = `Chờ M5 đóng nến ${order.side === 'BUY' ? 'xanh' : 'đỏ'} rồi vào ${order.side}`;
-    if (order.result === 'SL') status = 'Đã chạm SL, lệnh đóng';
+    if (order.manual) status = order.pending ? 'Chờ giá tới Entry' : 'Đã khớp, đang chạy';
+    if (order.result === 'CANCEL') status = 'Đã hủy';
+    else if (order.result === 'SL') status = 'Đã chạm SL, lệnh đóng';
     else if (order.result === 'BE') status = `Đã ăn ${hits.at(-1)}, lệnh đóng`;
-    else if (order.result) status = 'Đủ 3 TP, lệnh xong';
+    else if (order.result) status = `Đã ăn ${order.tps.length > 1 ? `đủ ${order.tps.length} TP` : 'TP'}, lệnh xong`;
     else if (hits.length) status = `Đã ăn ${hits.at(-1)}, đang chạy tiếp`;
     card.append(node('p', '', status));
     return card;
@@ -180,12 +185,15 @@
       bar.append(choice);
     }
     menu.append(bar);
-    const canEdit = post.kind === 'admin' ? state.isAdmin : post.kind === 'member' && post.mine && state.canPost;
+    const canEdit = post.order ? false : post.kind === 'admin' ? state.isAdmin : post.kind === 'member' && post.mine && state.canPost;
     const canDelete = canEdit || state.isAdmin || post.mine;
     const links = node('div', 'sb-links');
     if (state.canPost) links.append(action('', 'Trả lời', () => startReply(post)));
     if (canEdit) links.append(action('', 'Sửa', () => startEdit(post)));
     if (canDelete) links.append(action('danger', 'Xóa', (event) => removePost(post, event.currentTarget)));
+    if (state.isAdmin && post.order?.manual && post.order.pending && !post.order.result) {
+      links.append(action('danger', 'Hủy lệnh', (event) => cancelOrder(post, event.currentTarget)));
+    }
     if (links.childElementCount) menu.append(links);
     return menu;
   }
@@ -245,7 +253,8 @@
     const body = node('div', 'sb-body');
     if (post.replyTo) body.append(quote(post));
     if (post.order) body.append(orderCard(post.order));
-    else if (post.text) body.append(node('p', post.tone ? `sb-text tone-${post.tone}` : 'sb-text', post.text));
+    // An automatic order's text says the same as its card.
+    if (post.text && !(post.order && post.kind === 'rt')) body.append(node('p', post.tone ? `sb-text tone-${post.tone}` : 'sb-text', post.text));
     if (post.hasImage) {
       const holder = action('sb-picture', 'Đang tải ảnh…', () => {});
       holder.dataset.id = post.id;
@@ -292,6 +301,7 @@
     settings.hidden = !menuOpen;
     menuButton.setAttribute('aria-expanded', String(menuOpen));
     chatRow.hidden = !state.isAdmin;
+    newOrder.hidden = !state.isAdmin || Boolean(editing);
     chatSwitch.checked = state.membersCanChat;
     subtitle.textContent = state.membersCanChat ? 'Đang mở chat cho thành viên' : 'Lệnh RT M30 và kèo từ admin';
     tabs.hidden = !posts.some((post) => post.kind === 'member');
@@ -377,17 +387,35 @@
     draw();
   }
 
-  async function removePost(post, control) {
-    // Two taps: the first one asks.
-    if (!control.dataset.sure) {
-      control.dataset.sure = '1';
-      control.textContent = 'Bấm lần nữa để xóa';
-      setTimeout(() => {
-        delete control.dataset.sure;
-        control.textContent = 'Xóa';
-      }, 4000);
-      return;
+  // Two taps: the first one asks.
+  function isSure(control, question) {
+    if (control.dataset.sure) return true;
+    const label = control.textContent;
+    control.dataset.sure = '1';
+    control.textContent = question;
+    setTimeout(() => {
+      delete control.dataset.sure;
+      control.textContent = label;
+    }, 4000);
+    return false;
+  }
+
+  async function cancelOrder(post, control) {
+    if (!isSure(control, 'Bấm lần nữa để hủy')) return;
+    control.disabled = true;
+    try {
+      await call('cancel-order', { id: post.id });
+      say('Đã hủy lệnh và báo cho thành viên.');
+    } catch (error) {
+      say(error.message, true);
     }
+    picker = '';
+    await refreshNow();
+    draw();
+  }
+
+  async function removePost(post, control) {
+    if (!isSure(control, 'Bấm lần nữa để xóa')) return;
     control.disabled = true;
     try {
       await call('delete', { id: post.id });
@@ -556,6 +584,83 @@
       say(error.message, true);
     } finally {
       send.disabled = false;
+    }
+  });
+
+  // --- an order written by the admin ------------------------------------------------
+  const orderSay = orderDialog.querySelector('.av-message');
+  const orderFile = orderForm.querySelector('[type=file]');
+  const orderFileName = orderForm.querySelector('.od-picture span');
+  const orderSend = orderForm.querySelector('.od-send');
+  const PRICES = ['entry', 'sl', 'tp1', 'tp2', 'tp3'];
+  let orderPicture = '';
+
+  function tellOrder(text, isError = false) {
+    orderSay.textContent = text;
+    orderSay.classList.toggle('error', isError);
+  }
+
+  // Distance of SL and TPs while typing: a wrong digit shows at once.
+  function showDistances() {
+    const [entry, sl, ...tps] = PRICES.map((name) => Number(orderForm.elements[name].value.trim().replace(',', '.')) || 0);
+    const side = orderForm.elements.side.value;
+    const step = side === 'BUY' ? 1 : -1;
+    const pips = (value) => `${(value - entry) * step > 0 ? '+' : ''}${Math.round((value - entry) * step * 10)} pip`;
+    const parts = side && entry ? [['SL', sl], ...tps.map((tp, index) => [`TP${index + 1}`, tp])] : [];
+    tellOrder(parts.filter(([, value]) => value).map(([name, value]) => `${name} ${pips(value)}`).join(' · '));
+  }
+
+  function setOrderPicture(data) {
+    orderPicture = data;
+    orderFile.value = '';
+    orderFileName.textContent = data ? 'Đã gắn ảnh, bấm để đổi' : 'Gắn ảnh';
+  }
+
+  newOrder.addEventListener('click', () => {
+    showDistances();
+    orderDialog.showModal();
+  });
+  orderForm.addEventListener('input', showDistances);
+  orderDialog.querySelector('.od-cancel').addEventListener('click', () => orderDialog.close());
+  // Escape closes this window only, not the box behind it.
+  orderDialog.addEventListener('keydown', (event) => event.stopPropagation());
+  orderFile.addEventListener('change', async (event) => {
+    event.stopPropagation();
+    const file = orderFile.files[0];
+    if (!file) return;
+    orderSend.disabled = true;
+    tellOrder('Đang xử lý ảnh…');
+    try {
+      setOrderPicture(await readPicture(file));
+      showDistances();
+    } catch (error) {
+      tellOrder(error.message, true);
+    } finally {
+      orderSend.disabled = false;
+    }
+  });
+  orderForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (orderSend.disabled) return;
+    const value = (name) => orderForm.elements[name].value;
+    orderSend.disabled = true;
+    tellOrder('Đang gửi…');
+    try {
+      const { post } = await call('order', {
+        order: { side: value('side'), entry: value('entry'), sl: value('sl'), tps: [value('tp1'), value('tp2'), value('tp3')] },
+        text: value('note'),
+        image: orderPicture,
+      });
+      orderForm.reset();
+      setOrderPicture('');
+      orderDialog.close();
+      say(`Đã gửi Lệnh ${post.order.number}${post.order.pending ? ', chờ giá tới Entry' : ', khớp luôn'}.`);
+      await refreshNow();
+      toEnd();
+    } catch (error) {
+      tellOrder(error.message, true);
+    } finally {
+      orderSend.disabled = false;
     }
   });
 

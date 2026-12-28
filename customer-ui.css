@@ -674,6 +674,129 @@ body.tier-vip .m-sheet .account-avatar {
   height: 38px;
 }
 
+/* the admin's order form; shares .av-dialog */
+.av-dialog.od-dialog {
+  width: min(380px, calc(100vw - 28px));
+  max-height: calc(100dvh - 28px);
+  overflow-y: auto;
+  text-align: left;
+}
+
+.od-sides,
+.od-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.od-actions {
+  margin-top: 6px;
+}
+
+.od-sides input {
+  position: absolute;
+  opacity: 0;
+}
+
+.od-sides span {
+  display: block;
+  height: 44px;
+  border-radius: 13px;
+  background: #2c3446;
+  font-weight: 700;
+  line-height: 44px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.od-sides .buy :checked + span {
+  background: var(--ui-green);
+  color: #06281b;
+}
+
+.od-sides .sell :checked + span {
+  background: #e5485d;
+  color: #fff;
+}
+
+.od-sides :focus-visible + span {
+  outline: 2px solid var(--ui-ink);
+  outline-offset: 2px;
+}
+
+.od-prices {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 10px 8px;
+  margin-top: 14px;
+}
+
+.od-prices label {
+  grid-column: span 2;
+  min-width: 0;
+}
+
+.od-prices label:nth-child(-n + 2) {
+  grid-column: span 3;
+}
+
+.od-prices label,
+.od-note {
+  color: #9aa3b5;
+  font-size: 13px;
+}
+
+.od-note,
+.od-picture {
+  display: block;
+  margin-top: 12px;
+}
+
+.od-prices input,
+.od-note textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 4px;
+  padding: 10px 11px;
+  border: 1px solid #384156;
+  border-radius: 11px;
+  background: #141924;
+  color: var(--ui-ink);
+  font: 500 16px/1.4 var(--font-ui);
+  resize: none;
+}
+
+.od-prices input:focus,
+.od-note textarea:focus {
+  border-color: var(--ui-gold);
+  outline: none;
+}
+
+.od-picture {
+  color: #f7cf4a;
+  font-size: 14.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.od-picture input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.av-dialog .od-send {
+  background: var(--ui-gold);
+  color: var(--ui-gold-ink);
+}
+
+.av-dialog .od-send:disabled {
+  opacity: 0.5;
+}
+
 /* profile picture */
 .av-dialog {
   width: min(300px, calc(100vw - 48px));
@@ -1455,6 +1578,7 @@ body.tier-vip .m-sheet .account-avatar {
 
 .sb-tools textarea {
   flex: 1;
+  width: 0; /* else its default columns push the send button out */
   min-width: 0;
   height: 42px;
   box-sizing: border-box;
@@ -1516,6 +1640,16 @@ body.tier-vip .m-sheet .account-avatar {
 .sb-tools button {
   background: var(--ui-gold);
   color: var(--ui-gold-ink);
+}
+
+.sb-tools .sb-new-order {
+  width: 36px;
+  background: none;
+  color: #aab3c5;
+}
+
+.sb-tools .sb-new-order[hidden] {
+  display: none;
 }
 
 .sb-tools button svg {
