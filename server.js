@@ -2699,10 +2699,12 @@ async function handleSignalFeedApi(req, res, url) {
 const RT_ALERT_SYMBOL = 'XAUUSD';
 const RT_ALERT_REFRESH_MS = 60000;
 let rtRefreshRunning = false;
+let rtSending = Promise.resolve();
 const rtWatcher = createRtWatcher({
   computeZones: computeRtZones,
   onTouch: (zone, price) => {
-    sendRtOrder(zone, price).catch((error) => console.warn(`RT order failed: ${error.message}`));
+    // One after the other, so two zones touched together see each other.
+    rtSending = rtSending.then(() => sendRtOrder(zone, price)).catch((error) => console.warn(`RT order failed: ${error.message}`));
   },
 });
 const onRtPrice = (price) => {
@@ -2804,6 +2806,12 @@ async function sendRtOrder(zone, price) {
     return;
   }
   if (!getFirestore()) return;
+  // Zones next to each other would give the same order twice.
+  const earlier = rtJournal.waitingFor(order.side);
+  if (earlier) {
+    console.log(`RT order ${zone.id}: not sent, order ${earlier.number} ${earlier.side} is still before TP1.`);
+    return;
+  }
   const saved = await rtJournal.add(zone.id, order, RT_ALERT_SYMBOL).catch((error) => {
     console.warn(`RT order not numbered: ${error.message}`);
     return { number: 0 };

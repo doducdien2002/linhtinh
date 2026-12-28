@@ -142,3 +142,20 @@ test('orders sent earlier are scored in silence, then followed as usual', async 
   assert.deepEqual(titles(said), ['✅ LỆNH 1 SELL · TP2 +200 pip']);
   assert.match((await journal.summary('2026-12-28')).body, /Lệnh 1 · SELL · ✅ TP2 .*\nLệnh 2 · BUY · ✅ TP2/);
 });
+
+test('an order before TP1 or SL holds back others of its side', async () => {
+  const { journal, minute } = setup();
+  assert.equal(journal.waitingFor('SELL'), undefined);
+  await journal.add('a', SELL, 'XAUUSD');
+  assert.equal(journal.waitingFor('SELL').number, 1);
+  assert.equal(journal.waitingFor('BUY'), undefined);
+  journal.tick(3620); // TP1
+  assert.equal(journal.waitingFor('SELL'), undefined);
+  minute();
+  await journal.add('b', BUY, 'XAUUSD');
+  journal.tick(3590); // SL
+  assert.equal(journal.waitingFor('BUY'), undefined);
+  await journal.add('post_c', { ...SELL, manual: true }, 'XAUUSD');
+  assert.equal(journal.waitingFor('SELL'), undefined);
+  await journal.idle();
+});

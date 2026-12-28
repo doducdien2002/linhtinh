@@ -230,6 +230,8 @@ function createRtJournal({ requireDb, ordersName, countersName, dateKey, announc
     },
     oldestBar: () => Math.min(...[...open.values()].map((order) => monitorStart(order))),
     openCount: () => open.size,
+    // An automatic order of this side that has reached neither TP1 nor its SL.
+    waitingFor: (side) => [...open.values()].find((order) => !order.manual && !order.closed && order.side === side && !order.tpHits.length),
     isQuiet: () => [...open.values()].some((order) => order.quiet),
     dayOf,
     // The last day whose summary is due.
