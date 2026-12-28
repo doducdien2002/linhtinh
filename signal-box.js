@@ -3,7 +3,7 @@
 // server side is runSignalFeedAction in server.js.
 // Uses app.js globals: authState, authPost, isVipUser, openLogin,
 // openVipModal, currentTier, signalAlertsEnabled, toggleSignalAlerts,
-// signalAlertsSilent, setSignalAlertsSilent.
+// signalAlertsSilent, setSignalAlertsSilent. And readOrderText (order-text.js).
 (function () {
   'use strict';
 
@@ -120,7 +120,7 @@
       cell.append(node('dt', '', label), node('dd', '', value));
       levels.append(cell);
     };
-    level('Entry', order.manual ? price(order.entry) : `${price(order.entry)} – ${price(order.entryFar)}`, 'entry');
+    level('Entry', order.entryFar === order.entry ? price(order.entry) : `${price(order.entry)} – ${price(order.entryFar)}`, 'entry');
     level('SL', price(order.sl), order.result === 'SL' ? 'sl hit' : 'sl');
     order.tps.forEach((tp, index) => level(`TP${index + 1}`, price(tp), hits.includes(`TP${index + 1}`) ? 'tp hit' : 'tp'));
     card.append(head, levels);
@@ -592,7 +592,7 @@
   const orderFile = orderForm.querySelector('[type=file]');
   const orderFileName = orderForm.querySelector('.od-picture span');
   const orderSend = orderForm.querySelector('.od-send');
-  const PRICES = ['entry', 'sl', 'tp1', 'tp2', 'tp3'];
+  const PRICES = ['entry', 'entryFar', 'sl', 'tp1', 'tp2', 'tp3'];
   let orderPicture = '';
 
   function tellOrder(text, isError = false) {
@@ -602,8 +602,10 @@
 
   // Distance of SL and TPs while typing: a wrong digit shows at once.
   function showDistances() {
-    const [entry, sl, ...tps] = PRICES.map((name) => Number(orderForm.elements[name].value.trim().replace(',', '.')) || 0);
+    const [from, to, sl, ...tps] = PRICES.map((name) => Number(orderForm.elements[name].value.trim().replace(',', '.')) || 0);
     const side = orderForm.elements.side.value;
+    // Pips count from the edge of the zone price meets first, like on the server.
+    const entry = !to ? from : side === 'BUY' ? Math.max(from, to) : Math.min(from, to);
     const step = side === 'BUY' ? 1 : -1;
     const pips = (value) => `${(value - entry) * step > 0 ? '+' : ''}${Math.round((value - entry) * step * 10)} pip`;
     const parts = side && entry ? [['SL', sl], ...tps.map((tp, index) => [`TP${index + 1}`, tp])] : [];
@@ -620,7 +622,30 @@
     showDistances();
     orderDialog.showModal();
   });
-  orderForm.addEventListener('input', showDistances);
+  // A pasted order fills the fields; what it does not name keeps its value.
+  function fillFromText(text) {
+    const order = readOrderText(text);
+    if (order.side) orderForm.elements.side.value = order.side;
+    const found = { entry: order.entry, sl: order.sl, tp1: order.tps[0] };
+    for (const [name, value] of Object.entries(found)) if (value) orderForm.elements[name].value = value;
+    if (order.entry) orderForm.elements.entryFar.value = order.entryFar;
+    if (order.tps.length) {
+      orderForm.elements.tp2.value = order.tps[1] || '';
+      orderForm.elements.tp3.value = order.tps[2] || '';
+    }
+    const missing = [['BUY hoặc SELL', order.side], ['Entry', order.entry], ['SL', order.sl], ['TP', order.tps[0]]]
+      .filter(([, value]) => !value).map(([name]) => name);
+    showDistances();
+    if (missing.length) tellOrder(`Chưa thấy ${missing.join(', ')} trong kèo, điền giúp ở ô dưới.`, true);
+    else if (order.tps.length > 3) tellOrder('Chỉ lấy 3 TP đầu.');
+  }
+
+  orderForm.addEventListener('input', (event) => {
+    if (event.target.name === 'paste') {
+      if (event.target.value.trim()) fillFromText(event.target.value);
+      else showDistances();
+    } else if (event.target.name !== 'note') showDistances();
+  });
   orderDialog.querySelector('.od-cancel').addEventListener('click', () => orderDialog.close());
   // Escape closes this window only, not the box behind it.
   orderDialog.addEventListener('keydown', (event) => event.stopPropagation());
@@ -647,7 +672,7 @@
     tellOrder('Đang gửi…');
     try {
       const { post } = await call('order', {
-        order: { side: value('side'), entry: value('entry'), sl: value('sl'), tps: [value('tp1'), value('tp2'), value('tp3')] },
+        order: { side: value('side'), entry: value('entry'), entryFar: value('entryFar'), sl: value('sl'), tps: [value('tp1'), value('tp2'), value('tp3')] },
         text: value('note'),
         image: orderPicture,
       });

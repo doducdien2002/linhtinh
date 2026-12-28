@@ -727,18 +727,13 @@ body.tier-vip .m-sheet .account-avatar {
 
 .od-prices {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 10px 8px;
   margin-top: 14px;
 }
 
 .od-prices label {
-  grid-column: span 2;
   min-width: 0;
-}
-
-.od-prices label:nth-child(-n + 2) {
-  grid-column: span 3;
 }
 
 .od-prices label,

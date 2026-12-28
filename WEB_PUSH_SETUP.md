@@ -15,7 +15,7 @@ Khi giá XAUUSD quay lại chạm ô RT SELL / RT BUY còn hiệu lực của kh
 - Entry: vùng tính từ mép ô M30 gần giá; chờ nến M5 đóng cùng chiều rồi mới vào. SL: sau ô 2 giá, trong khoảng 10–15 giá. TP1/TP2/TP3: 10/20/30 giá.
 - Cách tính nằm ở `rtOrder` trong `rt-alerts.js`.
 - Mỗi lệnh có số trong ngày (Lệnh 1, Lệnh 2…). Lệnh tính là khớp ngay khi giá chạm Entry, rồi máy chủ báo tiếp khi chạm TP1, TP2, TP3 hoặc SL. Sau TP1 mà giá quay về entry thì lệnh đóng, không báo, vẫn tính TP đã ăn.
-- Admin tạo lệnh bằng nút **Tạo lệnh** cạnh nút gắn ảnh trong Hộp kèo. Lệnh có số chung với lệnh tự động, chờ giá tới Entry mới tính là khớp (giá đang cách Entry không quá 1 giá thì khớp luôn), rồi được theo dõi và tổng kết như lệnh RT. Lệnh chưa khớp thì hủy được. Lệnh đã khớp mà xóa tin thì vẫn tính vào tổng kết.
+- Admin tạo lệnh bằng nút **Tạo lệnh** cạnh nút gắn ảnh trong Hộp kèo; dán cả kèo dạng chữ vào ô đầu thì các ô dưới tự điền (`order-text.js`). Entry là vùng thì tính pip từ mép giá chạm trước. Lệnh có số chung với lệnh tự động, chờ giá tới Entry mới tính là khớp (giá đang cách Entry không quá 1 giá thì khớp luôn), rồi được theo dõi và tổng kết như lệnh RT. Lệnh chưa khớp thì hủy được. Lệnh đã khớp mà xóa tin thì vẫn tính vào tổng kết.
 - 22:00 hằng ngày gửi tổng kết: số thắng, thua, tổng pip (tính theo TP cao nhất đã chạm, chưa trừ spread). Lệnh mở sau 22:00 tính cho ngày hôm sau. Phần này nằm ở `rt-journal.js`, lưu ở bảng `craziiRtOrders`.
 
 Kèo theo mũi tên BUY/SELL không gửi về điện thoại nữa, chỉ còn gửi Telegram.

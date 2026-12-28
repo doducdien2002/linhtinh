@@ -8,7 +8,7 @@ const sell = { side: 'SELL', entry: '3600', sl: '3610', tps: ['3590', '3580,5', 
 
 test('prices are read, checked, and typing mistakes refused', () => {
   assert.deepEqual(cleanOrder(sell, 3585), {
-    side: 'SELL', entry: 3600, sl: 3610, tps: [3590, 3580.5], manual: true, pending: true, fillFrom: 'below',
+    side: 'SELL', entry: 3600, entryFar: 3600, sl: 3610, tps: [3590, 3580.5], manual: true, pending: true, fillFrom: 'below', fillAt: 3600,
   });
   assert.equal(cleanOrder(sell, 3600.6).pending, false);
   const bad = (change, text) => assert.throws(() => cleanOrder({ ...sell, ...change }, 3585), text);
@@ -91,4 +91,21 @@ test('an order that waits can be cancelled, one that runs cannot', async () => {
   await journal.idle();
   const { body } = await journal.summary('2026-12-28');
   assert.match(body, /^Tổng 1 lệnh: 0 thắng, 1 thua\nKết quả: -100 pip\n\nLệnh 1 \(admin\) · SELL · ⚪ Đã hủy\nLệnh 2 \(admin\) · SELL · ❌ SL · -100 pip/);
+});
+
+test('a zone: filled at its first edge, or at once inside it', async () => {
+  const zone = { side: 'SELL', entry: '3641', entryFar: '3645', sl: '3653', tps: ['3635', '3630', '3620'] };
+  const pick = ({ entry, entryFar, pending, fillFrom, fillAt }) => [entry, entryFar, pending, fillFrom, fillAt];
+  assert.deepEqual(pick(cleanOrder(zone, 3585)), [3641, 3645, true, 'below', 3641]);
+  assert.deepEqual(pick(cleanOrder({ ...zone, entry: '3645', entryFar: '3641' }, 3650)), [3641, 3645, true, 'above', 3645]);
+  assert.equal(cleanOrder(zone, 3643).pending, false);
+  assert.throws(() => cleanOrder({ ...zone, sl: '3643' }, 3585), /SL phải cao hơn/);
+  assert.throws(() => cleanOrder({ ...zone, entryFar: 'x' }, 3585), /Entry chưa đúng/);
+  assert.deepEqual(pick(cleanOrder({ side: 'BUY', entry: '3580', entryFar: '3584', sl: '3572', tps: ['3590'] }, 3600)), [3584, 3580, true, 'above', 3584]);
+  assert.match(manualOrderMessage({ ...cleanOrder(zone, 3585), number: 1 }, 'XAUUSD', '').body, /^Entry: 3641\.0 - 3645\.0 \(chờ khớp\)/);
+  const { journal, said } = setup();
+  await journal.add('post_a', cleanOrder(zone, 3585), 'XAUUSD');
+  for (const value of [3640.9, 3641, 3635]) journal.tick(value);
+  await journal.idle();
+  assert.deepEqual(titles(said), ['🔔 LỆNH 1 SELL · khớp 3641.0', '✅ LỆNH 1 SELL · TP1 +60 pip']);
 });

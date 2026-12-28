@@ -19,7 +19,12 @@ function cleanOrder(input, market) {
   const side = input?.side === 'BUY' || input?.side === 'SELL' ? input.side : '';
   if (!side) throw orderError('Hãy chọn BUY hoặc SELL.');
   const step = side === 'BUY' ? 1 : -1;
-  const entry = readPrice(input.entry);
+  const from = readPrice(input.entry);
+  const typedFar = String(input.entryFar ?? '').trim();
+  const to = typedFar ? readPrice(typedFar) : from;
+  // A zone: `entry` is the edge met first, the worse price, and pips count from it.
+  const entry = side === 'BUY' ? Math.max(from, to) : Math.min(from, to);
+  const entryFar = side === 'BUY' ? Math.min(from, to) : Math.max(from, to);
   const sl = readPrice(input.sl);
   const typed = (Array.isArray(input.tps) ? input.tps : []).slice(0, 3).map((value) => String(value ?? '').trim());
   while (typed.length && !typed.at(-1)) typed.pop();
@@ -29,7 +34,7 @@ function cleanOrder(input, market) {
   if (!tps.length) throw orderError('Hãy điền ít nhất TP1.');
   const bad = tps.findIndex((tp) => !tp);
   if (bad >= 0) throw orderError(`TP${bad + 1} chưa đúng.`);
-  if ((entry - sl) * step <= 0) throw orderError(`Lệnh ${side} thì SL phải ${side === 'BUY' ? 'thấp' : 'cao'} hơn Entry.`);
+  if ((entryFar - sl) * step <= 0) throw orderError(`Lệnh ${side} thì SL phải ${side === 'BUY' ? 'thấp' : 'cao'} hơn Entry.`);
   tps.forEach((tp, index) => {
     const before = index ? tps[index - 1] : entry;
     if ((tp - before) * step <= 0) {
@@ -39,8 +44,13 @@ function cleanOrder(input, market) {
   if (Math.abs(entry - market) > market * 0.05) throw orderError(`Entry cách giá hiện tại (${market.toFixed(1)}) quá xa, xem lại nhé.`);
   if (Math.abs(sl - entry) > entry * 0.05) throw orderError('SL cách Entry quá xa, xem lại nhé.');
   if (Math.abs(tps.at(-1) - entry) > entry * 0.1) throw orderError('TP cách Entry quá xa, xem lại nhé.');
-  const pending = Math.abs(market - entry) > NEAR;
-  return { side, entry, sl, tps, manual: true, pending, fillFrom: market > entry ? 'above' : 'below' };
+  // Outside the zone: wait for the edge on price's side of it.
+  const low = Math.min(entry, entryFar);
+  const high = Math.max(entry, entryFar);
+  const pending = market > high + NEAR || market < low - NEAR;
+  return {
+    side, entry, entryFar, sl, tps, manual: true, pending, fillFrom: market > high ? 'above' : 'below', fillAt: market > high ? high : low,
+  };
 }
 
 function manualOrderMessage(order, symbol, note) {
@@ -48,7 +58,7 @@ function manualOrderMessage(order, symbol, note) {
   return {
     title: `${order.side === 'BUY' ? '🟢' : '🔴'} LỆNH ${order.number} · ${order.side} ${symbol}`,
     body: [
-      `Entry: ${price(order.entry)}${order.pending ? ' (chờ khớp)' : ''}`,
+      `Entry: ${price(order.entry)}${order.entryFar === order.entry ? '' : ` - ${price(order.entryFar)}`}${order.pending ? ' (chờ khớp)' : ''}`,
       `SL: ${price(order.sl)}`,
       order.tps.map((tp, index) => `TP${index + 1}: ${price(tp)}`).join(' | '),
       note.slice(0, 200),

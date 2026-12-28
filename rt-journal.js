@@ -63,8 +63,9 @@ function fillMessage(order) {
 // Has price come to the Entry in this bar? Then the part of the bar after it:
 // coming from above it can only have gone lower, from below only higher.
 function fillBar(order, bar) {
-  if (order.fillFrom === 'above') return bar.low <= order.entry ? { ...bar, high: order.entry } : null;
-  return bar.high >= order.entry ? { ...bar, low: order.entry } : null;
+  const edge = order.fillAt ?? order.entry;
+  if (order.fillFrom === 'above') return bar.low <= edge ? { ...bar, high: edge } : null;
+  return bar.high >= edge ? { ...bar, low: edge } : null;
 }
 
 function summaryMessage(dateKey, today, carried) {
@@ -127,7 +128,7 @@ function createRtJournal({ requireDb, ordersName, countersName, dateKey, announc
         entry: order.entry, entryFar: order.entryFar ?? order.entry, sl: order.sl, originalSl: order.sl,
         ...Object.fromEntries(order.tps.map((tp, index) => [`tp${index + 1}`, tp])),
         tpHits: [], breakEvenMoved: false, closed: false, quiet: sentAt > 0,
-        manual: order.manual === true, pending: order.pending === true, fillFrom: order.fillFrom || '',
+        manual: order.manual === true, pending: order.pending === true, fillFrom: order.fillFrom || '', fillAt: order.fillAt ?? order.entry,
         openBar: minuteOf(time), monitorBar: minuteOf(time), openedAt: new Date(time).toISOString(),
       };
       transaction.set(counter, { dateKey: signalDate, lastNumber: number }, { merge: true });

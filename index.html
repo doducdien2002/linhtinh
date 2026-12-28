@@ -12,7 +12,7 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="stylesheet" href="./fonts/fonts.css?v=1" />
     <link rel="stylesheet" href="./styles.css?v=20261228-rtpush" />
-    <link rel="stylesheet" href="./customer-ui.css?v=20261228-tl1" />
+    <link rel="stylesheet" href="./customer-ui.css?v=20261228-tl2" />
     <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.1.0/dist/lightweight-charts.standalone.production.js"></script>
     <style>
       .admin-tabs { display: flex; gap: 8px; margin-bottom: 12px; }
@@ -337,12 +337,14 @@
     <dialog id="orderDialog" class="av-dialog od-dialog" aria-label="Tạo lệnh">
       <form method="dialog">
         <strong>Tạo lệnh XAUUSD</strong>
+        <label class="od-note">Dán kèo vào đây, máy tự điền các ô dưới<textarea name="paste" rows="3" maxlength="1000" placeholder="Sell 3641-3645, SL 3653, TP1 3635…"></textarea></label>
         <div class="od-sides">
           <label class="buy"><input type="radio" name="side" value="BUY" required /><span>BUY</span></label>
           <label class="sell"><input type="radio" name="side" value="SELL" /><span>SELL</span></label>
         </div>
         <div class="od-prices">
           <label>Entry<input name="entry" type="text" inputmode="decimal" autocomplete="off" required /></label>
+          <label>Đến<input name="entryFar" type="text" inputmode="decimal" autocomplete="off" placeholder="Nếu có" /></label>
           <label>SL<input name="sl" type="text" inputmode="decimal" autocomplete="off" required /></label>
           <label>TP1<input name="tp1" type="text" inputmode="decimal" autocomplete="off" required /></label>
           <label>TP2<input name="tp2" type="text" inputmode="decimal" autocomplete="off" placeholder="Nếu có" /></label>
@@ -481,7 +483,8 @@
     </section>
     <script src="./price-alerts.js?v=20261228-rtpush"></script>
     <script src="./avatar.js?v=20261228-avt1"></script>
-    <script src="./signal-box.js?v=20261228-tl1"></script>
+    <script src="./order-text.js?v=20261228-tl2"></script>
+    <script src="./signal-box.js?v=20261228-tl2"></script>
     <script src="./learn.js?v=20261222-free1"></script>
     <script src="./mobile-layout.js?v=20261228-chat3"></script>
   </body>
