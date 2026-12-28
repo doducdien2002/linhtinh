@@ -19,7 +19,9 @@ Kèo theo mũi tên BUY/SELL không gửi về điện thoại nữa, chỉ còn
 
 ## Hộp kèo
 
-Nút **Hộp kèo** (chỉ VIP) mở khung chat có mọi lệnh RT M30 và tin admin nhắn. Admin nhắn chữ, gắn ảnh, sửa và xóa được; để biểu tượng chuông trong ô nhập sáng vàng thì mọi thành viên VIP đã bật 🔔 được báo. Sửa tin không báo lại. Ai cũng thả cảm xúc được. Bấm vào thông báo là mở Hộp kèo.
+Nút **Hộp kèo** (chỉ VIP) mở khung chat có mọi lệnh RT M30 và tin admin nhắn. Admin nhắn chữ, gắn ảnh, sửa và xóa được; để biểu tượng chuông trong ô nhập sáng vàng thì mọi tài khoản VIP đã bật 🔔 được báo, kể cả admin vừa gửi. Sửa tin không báo lại. Ai cũng thả cảm xúc được. Bấm vào thông báo là mở Hộp kèo. Trên điện thoại, nút tròn vàng ở góc trái dưới biểu đồ cũng mở Hộp kèo.
+
+🔔 bật tắt riêng cho từng máy, nên mỗi điện thoại phải bấm bật một lần. Trong Hộp kèo, nút ba chấm có công tắc **Tiếng kêu**: tắt thì mọi thông báo của máy đó vẫn hiện nhưng không kêu, không rung.
 
 Admin bấm nút ba chấm rồi gạt **Mở chat cho thành viên** để thành viên VIP nhắn được (mặc định tắt). Tin của thành viên không báo về điện thoại; mỗi người gửi tối đa 8 tin một phút.
 

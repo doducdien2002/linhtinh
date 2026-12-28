@@ -12,9 +12,9 @@ self.addEventListener('push', (event) => {
     icon: '/app-icon.png',
     badge: '/notify-badge.png',
     tag: String(payload.tag || 'crazii-notification'),
-    renotify: true,
-    silent: false,
-    vibrate: [200, 100, 200],
+    renotify: payload.silent !== true,
+    // A silent notification may not name a vibration: that is an error.
+    ...(payload.silent === true ? { silent: true } : { silent: false, vibrate: [200, 100, 200] }),
     requireInteraction: payload.requireInteraction === true,
     data: { url: String(payload.url || '/') },
   };

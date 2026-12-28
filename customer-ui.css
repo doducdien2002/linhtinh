@@ -428,7 +428,7 @@ body.tier-vip .m-sheet .account-avatar {
 }
 
 .signal-box-button:not(.vip-locked)[data-unread]:not([data-unread=''])::after,
-.has-new-signal .m-menu-button::after {
+.sb-fab[data-unread]:not([data-unread=''])::after {
   content: attr(data-unread);
   position: absolute;
   top: -6px;
@@ -444,26 +444,51 @@ body.tier-vip .m-sheet .account-avatar {
   text-align: center;
 }
 
-.m-menu-button {
-  position: relative;
+/* Phones only: a wide screen has the button in the top bar. */
+.sb-fab {
+  position: absolute;
+  bottom: 100px;
+  left: 10px;
+  z-index: 31;
+  display: none;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ui-gold);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  color: var(--ui-gold-ink);
+  cursor: pointer;
 }
 
-.has-new-signal .m-menu-button::after {
-  content: '';
-  top: 3px;
-  right: 1px;
-  min-width: 9px;
-  width: 9px;
-  height: 9px;
-  padding: 0;
+.m-layout .sb-fab:not([hidden]) {
+  display: grid;
+}
+
+.dt-open .sb-fab:not([hidden]) {
+  display: none;
+}
+
+.sb-fab svg {
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .signal-box[hidden],
 .sb-form[hidden],
 .sb-closed[hidden],
 .sb-tabs[hidden],
-.sb-menu-button[hidden],
-.sb-open-chat[hidden],
+.sb-ask-push[hidden],
+.sb-fab[hidden],
+.sb-settings[hidden],
+.sb-setting[hidden],
 .sb-editing[hidden],
 .sb-notify[hidden],
 .sb-preview[hidden],
@@ -594,20 +619,24 @@ body.tier-vip .m-sheet .account-avatar {
   background: rgba(255, 255, 255, 0.08);
 }
 
-.sb-open-chat {
-  display: flex;
+.sb-settings {
   flex: none;
+  padding-bottom: 6px;
+  background: #171c28;
+}
+
+.sb-setting {
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 4px 16px 14px;
-  background: #171c28;
+  padding: 9px 16px;
   font-size: 14.5px;
   font-weight: 600;
   cursor: pointer;
 }
 
-.sb-open-chat small {
+.sb-setting small {
   display: block;
   margin-top: 2px;
   color: #9aa3b5;
@@ -615,7 +644,7 @@ body.tier-vip .m-sheet .account-avatar {
   font-weight: 400;
 }
 
-.sb-open-chat input {
+.sb-setting input {
   appearance: none;
   position: relative;
   flex: none;
@@ -628,7 +657,7 @@ body.tier-vip .m-sheet .account-avatar {
   transition: background 0.16s;
 }
 
-.sb-open-chat input::after {
+.sb-setting input::after {
   content: '';
   position: absolute;
   top: 3px;
@@ -640,12 +669,53 @@ body.tier-vip .m-sheet .account-avatar {
   transition: transform 0.16s;
 }
 
-.sb-open-chat input:checked {
+.sb-setting input:checked {
   background: var(--ui-green);
 }
 
-.sb-open-chat input:checked::after {
+.sb-setting input:checked::after {
   transform: translateX(19px);
+}
+
+/* While the box is open, notices stay clear of its switches. */
+.signal-box:not([hidden]) ~ .push-notice {
+  top: auto;
+  bottom: calc(84px + env(safe-area-inset-bottom));
+}
+
+.sb-ask-push {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px 14px 0;
+  padding: 7px 7px 7px 14px;
+  border-radius: 14px;
+  background: #3a3113;
+  color: #ffe08a;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sb-ask-push button {
+  flex: none;
+  height: 38px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--ui-gold);
+  color: var(--ui-gold-ink);
+  font: 700 14px/1 var(--font-ui);
+  cursor: pointer;
+}
+
+.sb-ask-push button:disabled {
+  opacity: 0.5;
+}
+
+.sb-setting input:disabled {
+  opacity: 0.4;
 }
 
 .sb-tabs {

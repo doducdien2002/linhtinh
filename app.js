@@ -619,6 +619,17 @@ async function subscribeThisDevice(registration, key, renew = false) {
   await authPost('/api/push/subscribe', { sessionId: authState.sessionId, subscription: subscription.toJSON() });
 }
 
+// This device's push address ('' = it is not registered).
+async function pushEndpoint() {
+  try {
+    if (window.Notification?.permission !== 'granted') return '';
+    const registration = await navigator.serviceWorker?.getRegistration();
+    return (await registration?.pushManager?.getSubscription())?.endpoint || '';
+  } catch (error) {
+    return '';
+  }
+}
+
 async function enableLockScreenPush() {
   const button = el.pushNotificationButton;
   if (!button) return false;
@@ -651,11 +662,11 @@ async function enableLockScreenPush() {
     const key = decodePushApplicationKey(config.publicKey);
     await subscribeThisDevice(registration, key);
     try {
-      await authPost('/api/push/test', { sessionId: authState.sessionId });
+      await authPost('/api/push/test', { sessionId: authState.sessionId, endpoint: await pushEndpoint() });
     } catch (error) {
       // An old registration can be dead: make a new one and try once more.
       await subscribeThisDevice(registration, key, true);
-      await authPost('/api/push/test', { sessionId: authState.sessionId });
+      await authPost('/api/push/test', { sessionId: authState.sessionId, endpoint: await pushEndpoint() });
     }
     showPushNotice('Đã bật thông báo. Vừa gửi một thông báo thử tới máy này.', true);
     return true;
@@ -684,34 +695,46 @@ async function syncPushSubscription() {
 
 // --- Signal notifications (🔔) -------------------------------------------------
 // On: this device gets the RT M30 orders (Entry, SL, TP1-3) when XAUUSD touches
-// an RT SELL / RT BUY zone, even with the site closed. The server does the
-// watching (sendRtOrder in server.js).
-let signalAlertsEnabled = false;
+// an RT SELL / RT BUY zone, and the admin's messages, even with the site closed.
+// Every device has its own switch. The server does the watching (sendRtOrder).
+let signalAlertsEnabled = null; // null = not known yet
+let signalAlertsSilent = false; // this device shows them without a sound
 
 function syncSignalAlertButton() {
   const button = el.pushNotificationButton;
   if (!button) return;
-  button.classList.toggle('is-on', signalAlertsEnabled);
+  button.classList.toggle('is-on', signalAlertsEnabled === true);
   button.setAttribute('aria-pressed', signalAlertsEnabled ? 'true' : 'false');
   button.title = signalAlertsEnabled
-    ? 'Đang bật thông báo lệnh RT M30 về điện thoại. Bấm để tắt.'
-    : 'Bật thông báo lệnh RT M30 (Entry, SL, TP1-3) về điện thoại';
+    ? 'Máy này đang nhận lệnh RT M30 và tin admin. Bấm để tắt.'
+    : 'Bật thông báo lệnh RT M30 và tin admin trên máy này';
 }
 
 async function loadSignalAlertPreference() {
   if (!authState.sessionId || !isVipUser()) {
-    signalAlertsEnabled = false;
+    signalAlertsEnabled = null;
     syncSignalAlertButton();
     return;
   }
   try {
-    const data = await authPost('/api/alerts/signals', { sessionId: authState.sessionId });
+    const data = await authPost('/api/alerts/signals', { sessionId: authState.sessionId, endpoint: await pushEndpoint() });
     signalAlertsEnabled = data.enabled === true;
+    signalAlertsSilent = data.silent === true;
     syncPushSubscription();
   } catch (error) {
     signalAlertsEnabled = false;
   }
   syncSignalAlertButton();
+}
+
+async function setSignalAlertsSilent(silent) {
+  try {
+    const data = await authPost('/api/alerts/signals', { sessionId: authState.sessionId, endpoint: await pushEndpoint(), silent });
+    signalAlertsSilent = data.silent === true;
+    showPushNotice(silent ? 'Đã tắt tiếng: thông báo vẫn hiện nhưng không kêu.' : 'Đã bật tiếng thông báo.', true);
+  } catch (error) {
+    showPushNotice('Không đổi được tiếng thông báo: ' + error.message);
+  }
 }
 
 async function toggleSignalAlerts() {
@@ -720,9 +743,9 @@ async function toggleSignalAlerts() {
   if (signalAlertsEnabled) {
     button.disabled = true;
     try {
-      await authPost('/api/alerts/signals', { sessionId: authState.sessionId, enabled: false });
+      await authPost('/api/alerts/signals', { sessionId: authState.sessionId, enabled: false, endpoint: await pushEndpoint() });
       signalAlertsEnabled = false;
-      showPushNotice('Đã tắt thông báo lệnh RT M30.', true);
+      showPushNotice('Đã tắt thông báo lệnh và tin admin trên máy này.', true);
     } catch (error) {
       showPushNotice('Không tắt được thông báo: ' + error.message);
     } finally {
@@ -733,9 +756,9 @@ async function toggleSignalAlerts() {
   }
   if (!(await enableLockScreenPush())) return;
   try {
-    await authPost('/api/alerts/signals', { sessionId: authState.sessionId, enabled: true });
+    await authPost('/api/alerts/signals', { sessionId: authState.sessionId, enabled: true, endpoint: await pushEndpoint() });
     signalAlertsEnabled = true;
-    showPushNotice('Đã bật: giá chạm ô RT M30 là điện thoại báo lệnh ngay, có Entry, SL và TP1-3.', true);
+    showPushNotice('Đã bật: máy này sẽ báo khi có lệnh RT M30 hoặc tin mới từ admin.', true);
   } catch (error) {
     showPushNotice('Không bật được thông báo lệnh: ' + error.message);
   }

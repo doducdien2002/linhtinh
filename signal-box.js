@@ -2,7 +2,8 @@
 // writes. Members can react, and write too when an admin opened the chat. The
 // server side is runSignalFeedAction in server.js.
 // Uses app.js globals: authState, authPost, isVipUser, openLogin,
-// openVipModal, currentTier.
+// openVipModal, currentTier, signalAlertsEnabled, toggleSignalAlerts,
+// signalAlertsSilent, setSignalAlertsSilent.
 (function () {
   'use strict';
 
@@ -26,6 +27,11 @@
   const menuButton = panel.querySelector('.sb-menu-button');
   const chatRow = panel.querySelector('.sb-open-chat');
   const chatSwitch = chatRow.querySelector('input');
+  const settings = panel.querySelector('.sb-settings');
+  const pushSwitch = panel.querySelector('.sb-push-on input');
+  const soundSwitch = panel.querySelector('.sb-sound input');
+  const askPush = panel.querySelector('.sb-ask-push');
+  const fab = document.querySelector('#signalBoxFab');
   const viewer = document.querySelector('#signalBoxViewer');
   const SEEN_KEY = 'craziiSignalBoxSeen';
   const MAX_IMAGE = 880000; // characters, just under the server's limit
@@ -86,7 +92,7 @@
     }
     const unread = orders.filter((post) => !post.mine && (!seen || post.createdAt > seen)).length;
     button.dataset.unread = unread > 9 ? '9+' : String(unread || '');
-    document.body.classList.toggle('has-new-signal', unread > 0);
+    fab.dataset.unread = button.dataset.unread;
   }
 
   // --- messages ---------------------------------------------------------------
@@ -238,9 +244,9 @@
     const quiet = !state.isAdmin || notifyInput.checked;
     textInput.placeholder = quiet ? 'Nhắn tin…' : 'Nhắn, không báo điện thoại…';
     notifyRow.title = notifyInput.checked ? 'Đang bật: báo về điện thoại thành viên' : 'Đang tắt: chỉ nhắn trong khung này';
-    menuButton.hidden = !state.isAdmin;
+    settings.hidden = !menuOpen;
     menuButton.setAttribute('aria-expanded', String(menuOpen));
-    chatRow.hidden = !state.isAdmin || !menuOpen;
+    chatRow.hidden = !state.isAdmin;
     chatSwitch.checked = state.membersCanChat;
     subtitle.textContent = state.membersCanChat ? 'Đang mở chat cho thành viên' : 'Lệnh RT M30 và kèo từ admin';
     tabs.hidden = !posts.some((post) => post.kind === 'member');
@@ -475,7 +481,7 @@
         setPicture('');
         fitText();
         if (sent?.failed) say('Đã gửi, nhưng chưa báo được về điện thoại.', true);
-        else if (sent && !sent.members) say('Đã gửi. Chưa có thành viên nào bật 🔔 nên chưa có máy nào được báo.');
+        else if (sent && !sent.members) say('Đã gửi. Chưa có máy nào bật 🔔 nên chưa máy nào được báo.');
         else if (sent) say(`Đã gửi và báo tới ${sent.devices} máy của ${sent.members} người bật 🔔.`);
         toEnd();
       }
@@ -486,6 +492,32 @@
       send.disabled = false;
     }
   });
+
+  // The switches of this device's notifications; app.js holds the real state.
+  let switching = false;
+  function syncPush() {
+    askPush.hidden = signalAlertsEnabled !== false || menuOpen;
+    if (switching) return;
+    pushSwitch.checked = signalAlertsEnabled === true;
+    soundSwitch.checked = signalAlertsEnabled === true && !signalAlertsSilent;
+    pushSwitch.disabled = signalAlertsEnabled === null;
+    soundSwitch.disabled = signalAlertsEnabled !== true;
+  }
+
+  async function changePush(run) {
+    switching = true;
+    pushSwitch.disabled = true;
+    soundSwitch.disabled = true;
+    try {
+      await run();
+    } finally {
+      switching = false;
+      syncPush();
+    }
+  }
+
+  pushSwitch.addEventListener('change', () => changePush(toggleSignalAlerts));
+  soundSwitch.addEventListener('change', () => changePush(() => setSignalAlertsSilent(!soundSwitch.checked)));
 
   // --- header controls ---------------------------------------------------------------
   tabs.addEventListener('click', (event) => {
@@ -499,6 +531,7 @@
   menuButton.addEventListener('click', () => {
     menuOpen = !menuOpen;
     syncControls();
+    syncPush();
   });
 
   notifyInput.addEventListener('change', syncControls);
@@ -539,9 +572,19 @@
     panel.hidden = true;
     picker = '';
     menuOpen = false;
+    syncControls();
   }
 
   button.addEventListener('click', () => (isOpen() ? close() : open()));
+  fab.addEventListener('pointerdown', (event) => event.stopPropagation());
+  fab.addEventListener('click', open);
+  askPush.querySelector('button').addEventListener('click', async (event) => {
+    const control = event.currentTarget;
+    control.disabled = true;
+    await toggleSignalAlerts();
+    control.disabled = false;
+    syncPush();
+  });
   panel.querySelector('.sb-close').addEventListener('click', close);
   panel.addEventListener('click', (event) => {
     if (event.target === panel) close();
@@ -564,6 +607,11 @@
   let asked = false;
   const started = Date.now();
   setInterval(() => {
+    // Phones: a round button above the pencil, next to the drawing tools.
+    const pencil = document.querySelector('.dt-fab');
+    if (pencil && fab.parentNode !== pencil.parentNode) pencil.after(fab);
+    fab.hidden = !ready() || !isVipUser();
+    syncPush();
     const user = ready() ? `${authState.user.id || authState.user.username}:${currentTier()}` : '';
     if (user !== lastUser) {
       lastUser = user;

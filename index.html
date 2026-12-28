@@ -12,7 +12,7 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="stylesheet" href="./fonts/fonts.css?v=1" />
     <link rel="stylesheet" href="./styles.css?v=20261228-rtpush" />
-    <link rel="stylesheet" href="./customer-ui.css?v=20261228-chat2" />
+    <link rel="stylesheet" href="./customer-ui.css?v=20261228-chat3" />
     <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.1.0/dist/lightweight-charts.standalone.production.js"></script>
     <style>
       .admin-tabs { display: flex; gap: 8px; margin-bottom: 12px; }
@@ -302,10 +302,15 @@
         <header class="sb-head">
           <span class="sb-avatar" aria-hidden="true">KC</span>
           <div class="sb-title"><strong>Hộp kèo</strong><small></small></div>
-          <button type="button" class="sb-icon sb-menu-button" aria-label="Cài đặt chat" aria-expanded="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg></button>
+          <button type="button" class="sb-icon sb-menu-button" aria-label="Cài đặt thông báo và chat" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg></button>
           <button type="button" class="sb-icon sb-close" aria-label="Đóng"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
         </header>
-        <label class="sb-open-chat" hidden><span>Mở chat cho thành viên<small>Thành viên VIP nhắn được trong khung này</small></span><input type="checkbox" role="switch" /></label>
+        <div class="sb-settings" hidden>
+          <label class="sb-setting sb-push-on"><span>Thông báo trên máy này<small>Lệnh RT M30 và tin admin</small></span><input type="checkbox" role="switch" /></label>
+          <label class="sb-setting sb-sound"><span>Tiếng kêu<small>Tắt thì tin vẫn hiện, không kêu, không rung</small></span><input type="checkbox" role="switch" /></label>
+          <label class="sb-setting sb-open-chat"><span>Mở chat cho thành viên<small>Thành viên VIP nhắn được trong khung này</small></span><input type="checkbox" role="switch" /></label>
+        </div>
+        <div class="sb-ask-push" hidden><span>Máy này chưa bật thông báo</span><button type="button">Bật ngay</button></div>
         <div class="sb-tabs" role="group" aria-label="Lọc tin" hidden>
           <button type="button" data-orders="" aria-pressed="true">Tất cả</button>
           <button type="button" data-orders="1" aria-pressed="false">Chỉ kèo</button>
@@ -325,6 +330,7 @@
         </form>
       </div>
     </section>
+    <button id="signalBoxFab" class="sb-fab" type="button" aria-label="Mở Hộp kèo" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4c-4.7 0-8.5 3.2-8.5 7.2 0 2.3 1.2 4.3 3.2 5.6V20l3.1-1.8c.7.1 1.4.2 2.2.2 4.7 0 8.5-3.2 8.5-7.2S16.7 4 12 4z"/><path d="M8.5 11.2h.01M12 11.2h.01M15.5 11.2h.01"/></svg></button>
     <div id="signalBoxViewer" class="sb-viewer" hidden><img alt="Ảnh kèo phóng to" src="data:," /></div>
 
     <section id="priceAlertPanel" class="price-alert-panel hidden" role="dialog" aria-label="Cảnh báo giá">
@@ -432,7 +438,7 @@
     <script src="./rt-zones.js?v=20261228-near"></script>
     <script src="./trend-structure.js?v=20261228-flip2"></script>
     <script src="./smc-layer.js?v=20261222-smc1"></script>
-    <script src="./app.js?v=20261228-chat2"></script>
+    <script src="./app.js?v=20261228-chat3"></script>
     <section id="learnPanel" class="learn-panel" hidden aria-label="Khóa học">
       <header class="learn-top">
         <button type="button" class="learn-icon" data-learn="back" aria-label="Danh sách bài" hidden>&#8592;</button>
@@ -443,8 +449,8 @@
       <div class="learn-body"></div>
     </section>
     <script src="./price-alerts.js?v=20261228-rtpush"></script>
-    <script src="./signal-box.js?v=20261228-chat2"></script>
+    <script src="./signal-box.js?v=20261228-chat3"></script>
     <script src="./learn.js?v=20261222-free1"></script>
-    <script src="./mobile-layout.js?v=20261228-chat2"></script>
+    <script src="./mobile-layout.js?v=20261228-chat3"></script>
   </body>
 </html>

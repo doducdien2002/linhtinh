@@ -1427,7 +1427,20 @@ function getWebPushClient() {
   return client;
 }
 
-async function sendWebPushToUser(ownerId, notification, deliveryId = '') {
+const pushSubscriptionId = (endpoint) => crypto.createHash('sha256').update(endpoint).digest('hex');
+
+// 🔔 is kept per device: `muted` on a subscription means that device only gets
+// price alerts; `silent` shows its notifications without a sound.
+async function readPushDevice(db, userId, endpoint) {
+  const device = endpoint
+    ? await db.collection(pushSubscriptionsCollectionName).doc(pushSubscriptionId(endpoint)).get()
+    : null;
+  const own = device?.exists && device.data().ownerId === userId;
+  return { signals: Boolean(own) && device.data().muted !== true, silent: Boolean(own) && device.data().silent === true };
+}
+
+// `target.signals`: only devices with 🔔 on. `target.endpoint`: only that device.
+async function sendWebPushToUser(ownerId, notification, deliveryId = '', target = {}) {
   const userId = String(ownerId || '').trim();
   if (!userId) return 0;
   await ensureWebPushKeys();
@@ -1444,19 +1457,22 @@ async function sendWebPushToUser(ownerId, notification, deliveryId = '') {
 
   const snapshot = await db.collection(pushSubscriptionsCollectionName).where('ownerId', '==', userId).get();
   if (snapshot.empty) return 0;
-  const payload = JSON.stringify({
+  const content = {
     title: String(notification?.title || 'KIM CHỈ VÀNG').slice(0, 100),
     body: String(notification?.body || '').slice(0, 1200),
     url: String(notification?.url || '/').slice(0, 300),
     tag: normalizedDeliveryId ? 'crazii-' + deliveryDocumentId(normalizedDeliveryId) : 'crazii-notification',
     requireInteraction: notification?.requireInteraction === true,
-  });
+  };
   let sentCount = 0;
   await Promise.all(snapshot.docs.map(async (document) => {
     const subscription = document.data()?.subscription;
     if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) return;
+    if (target.signals && document.data().muted === true) return;
+    if (target.endpoint && subscription.endpoint !== target.endpoint) return;
+    const payload = JSON.stringify({ ...content, silent: document.data().silent === true });
     try {
-      await client.sendNotification(subscription, payload, { TTL: 600, urgency: 'high' });
+      await client.sendNotification(subscription, payload, { TTL: notification?.ttl || 600, urgency: 'high' });
       sentCount += 1;
     } catch (error) {
       // 404/410: the device unsubscribed. 401/403: the subscription was made
@@ -1537,8 +1553,12 @@ async function handlePushApi(req, res, url) {
       if (!endpoint.startsWith('https://') || !p256dh || !authKey) {
         throw sessionError(400, 'Thông tin đăng ký thông báo không hợp lệ.');
       }
-      const id = crypto.createHash('sha256').update(endpoint).digest('hex');
-      await db.collection(pushSubscriptionsCollectionName).doc(id).set({
+      const ref = db.collection(pushSubscriptionsCollectionName).doc(pushSubscriptionId(endpoint));
+      const known = await ref.get();
+      // A device that is new to this account waits for its own 🔔 tap.
+      const isNew = !known.exists || known.data().ownerId !== auth.user.id;
+      await ref.set({
+        ...(isNew ? { muted: true, silent: false } : {}),
         ownerId: auth.user.id,
         endpoint,
         subscription: { endpoint, keys: { p256dh, auth: authKey } },
@@ -1551,8 +1571,7 @@ async function handlePushApi(req, res, url) {
     if (url.pathname === '/api/push/unsubscribe') {
       const endpoint = String(payload.endpoint || '').trim();
       if (!endpoint.startsWith('https://')) throw sessionError(400, 'Endpoint không hợp lệ.');
-      const id = crypto.createHash('sha256').update(endpoint).digest('hex');
-      const ref = db.collection(pushSubscriptionsCollectionName).doc(id);
+      const ref = db.collection(pushSubscriptionsCollectionName).doc(pushSubscriptionId(endpoint));
       const snapshot = await ref.get();
       if (snapshot.exists && snapshot.data()?.ownerId === auth.user.id) await ref.delete();
       sendJson(res, 200, { ok: true });
@@ -1562,7 +1581,7 @@ async function handlePushApi(req, res, url) {
       title: 'KIM CHỈ VÀNG · Thông báo đã bật',
       body: 'Điện thoại này đã sẵn sàng nhận lệnh RT M30 và cảnh báo giá.',
       url: '/',
-    }, 'test:' + Date.now());
+    }, 'test:' + Date.now(), { endpoint: String(payload.endpoint || '').trim() });
     if (sent < 1) {
       sendJson(res, 503, { ok: false, error: 'Chưa gửi được thông báo thử. Kiểm tra cấu hình VAPID và Firestore.' });
       return;
@@ -2388,12 +2407,36 @@ async function handleSignalAlertPrefs(req, res) {
     const payload = await readJsonBody(req);
     const auth = await resolveSession(await loadAuthStore(), payload, req);
     if (!hasVip(auth.user)) throw vipRequiredError();
-    const ref = requireFirestore().collection(signalAlertPrefsCollectionName).doc(auth.user.id);
-    if (typeof payload.enabled === 'boolean') {
-      await ref.set({ userId: auth.user.id, enabled: payload.enabled, updatedAt: nowIso() }, { merge: true });
-    }
+    const db = requireFirestore();
+    const devices = db.collection(pushSubscriptionsCollectionName);
+    const ref = db.collection(signalAlertPrefsCollectionName).doc(auth.user.id);
     const saved = await ref.get();
-    sendJson(res, 200, { ok: true, enabled: saved.exists && saved.data()?.enabled === true });
+    let accountOn = saved.exists && saved.data()?.enabled === true;
+    const endpoint = String(payload.endpoint || '').trim();
+    if (typeof payload.enabled === 'boolean') {
+      const id = endpoint ? pushSubscriptionId(endpoint) : '';
+      const own = await devices.where('ownerId', '==', auth.user.id).get();
+      if (payload.enabled && !own.docs.some((document) => document.id === id)) {
+        throw sessionError(409, 'Máy này chưa đăng ký nhận thông báo. Hãy bấm bật lại.');
+      }
+      // First 🔔 of the account: devices that only had price alerts stay quiet.
+      await Promise.all(own.docs
+        .filter((document) => document.id === id || (payload.enabled && !accountOn))
+        .map((document) => document.ref.set({ muted: !(payload.enabled && document.id === id) }, { merge: true })));
+      if (payload.enabled && !accountOn) {
+        await ref.set({ userId: auth.user.id, enabled: true, updatedAt: nowIso() }, { merge: true });
+        accountOn = true;
+      }
+    }
+    if (typeof payload.silent === 'boolean') {
+      const device = endpoint ? await devices.doc(pushSubscriptionId(endpoint)).get() : null;
+      if (!device?.exists || device.data().ownerId !== auth.user.id) {
+        throw sessionError(409, 'Máy này chưa bật thông báo.');
+      }
+      await device.ref.set({ silent: payload.silent }, { merge: true });
+    }
+    const device = await readPushDevice(db, auth.user.id, endpoint);
+    sendJson(res, 200, { ok: true, enabled: accountOn && device.signals, silent: device.silent });
   } catch (error) {
     sendJson(res, error.status || 400, { ok: false, error: error.message || 'Không lưu được cài đặt thông báo.', reason: error.reason });
   }
@@ -2427,20 +2470,21 @@ async function loadSignalBoxSettings() {
 }
 
 async function notifyFeedPost(post) {
-  const recipients = (await signalAlertRecipients(requireFirestore())).filter((userId) => userId !== post.authorId);
+  // Everyone with 🔔 on, the admin who wrote it included.
+  const recipients = await signalAlertRecipients(requireFirestore());
   const notification = {
-    title: '💬 Kèo mới từ admin',
-    body: post.text ? post.text.slice(0, 300) : '🖼 Có ảnh kèo mới, bấm để xem.',
+    title: 'KIM CHỈ VÀNG',
+    body: post.text ? post.text.slice(0, 300) : 'Đã gửi một ảnh',
     url: SIGNAL_BOX_URL,
-    requireInteraction: true,
+    ttl: 24 * 60 * 60, // a message is still worth reading later, an order is not
   };
   const results = await Promise.all(recipients.map((userId) => (
-    sendWebPushToUser(userId, notification, `feed:${post.id}`).catch((error) => {
+    sendWebPushToUser(userId, notification, `feed:${post.id}`, { signals: true }).catch((error) => {
       console.warn(`Box push failed for ${userId}: ${error.message}`);
       return 0;
     })
   )));
-  return { members: recipients.length, devices: results.reduce((sum, count) => sum + count, 0) };
+  return { members: results.filter((count) => count > 0).length, devices: results.reduce((sum, count) => sum + count, 0) };
 }
 
 async function runSignalFeedAction(action, payload, user) {
@@ -2558,7 +2602,7 @@ async function sendRtOrder(zone, price) {
   const notification = { ...message, url: SIGNAL_BOX_URL, requireInteraction: true };
   const recipients = await signalAlertRecipients(db);
   const results = await Promise.all(recipients.map((userId) => (
-    sendWebPushToUser(userId, notification, `rt:${RT_ALERT_SYMBOL}:${zone.id}`).catch((error) => {
+    sendWebPushToUser(userId, notification, `rt:${RT_ALERT_SYMBOL}:${zone.id}`, { signals: true }).catch((error) => {
       console.warn(`RT push failed for ${userId}: ${error.message}`);
       return 0;
     })
