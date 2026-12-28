@@ -1,0 +1,187 @@
+// The RT orders after they were sent: number of the day, TP / SL results and
+// the end-of-day summary. Server only: listed in blockedFileNames of server.js.
+// An order counts as filled at its Entry price when price reaches the zone.
+// After TP1 the stop goes to the entry (advanceSignal in signal-outcome.js): an
+// order that comes back there is over and keeps the TP it reached.
+// 1 giá = 10 pip, spread not included.
+const { advanceSignal, monitorStart, normalizeTpHits } = require('./signal-outcome');
+
+const minuteOf = (ms) => Math.floor(ms / 60000) * 60;
+// The summary goes out at 22:00, so what happens later belongs to the next day.
+const SUMMARY_HOUR = 22;
+const SUMMARY_LEAD_MS = (24 - SUMMARY_HOUR) * 60 * 60 * 1000;
+
+const price = (value) => Number(value).toFixed(1);
+
+function formatPips(pips) {
+  const rounded = Math.round(pips);
+  return `${rounded > 0 ? '+' : ''}${rounded || 0} pip`;
+}
+
+// The result of an order is the highest TP it reached, whatever price did after.
+function orderPips(order) {
+  const best = normalizeTpHits(order.tpHits).at(-1);
+  const level = best ? order[best.toLowerCase()] : order.closeResult === 'SL' ? order.originalSl : order.entry;
+  return (Number(level) - order.entry) * (order.side === 'BUY' ? 1 : -1) * 10;
+}
+
+function orderStatus(order) {
+  const best = normalizeTpHits(order.tpHits).at(-1);
+  const pips = formatPips(orderPips(order));
+  if (best) return { kind: 'win', text: `✅ ${best}${order.closed ? '' : ' (còn chạy)'} · ${pips}` };
+  if (!order.closed) return { kind: 'running', text: '⏳ Đang chạy' };
+  return { kind: 'loss', text: `❌ SL · ${pips}` };
+}
+
+// The message for what just happened. Several TPs at once: the last one counts.
+// null: price only came back to the entry after a TP, nothing to announce.
+function resultMessage(order, events) {
+  const last = events.filter((event) => event.result !== 'BE').at(-1)?.result;
+  if (!last) return null;
+  const title = `LỆNH ${order.number} ${order.side} · ${last} ${formatPips(orderPips(order))}`;
+  if (last === 'SL') {
+    return { tone: 'loss', title: `❌ ${title}`, body: `Entry ${price(order.entry)}, giá chạm SL ${price(order.sl)}.` };
+  }
+  const body = [`${price(order.entry)} → ${price(order[last.toLowerCase()])}`];
+  if (last === 'TP1') body.push('Nhớ dời SL về entry để giữ lời.');
+  if (last === 'TP3') body.push('Đủ 3 TP, lệnh xong.');
+  return { tone: 'win', title: `${last === 'TP3' ? '🎯' : '✅'} ${title}`, body: body.join('\n') };
+}
+
+function summaryMessage(dateKey, today, carried) {
+  if (!today.length && !carried.length) return null;
+  const [, month, day] = dateKey.split('-');
+  const line = (order, withDay = '') => `Lệnh ${order.number}${withDay} · ${order.side} · ${orderStatus(order).text}`;
+  const byNumber = (a, b) => a.number - b.number;
+  // The total first: a locked phone shows only the first lines.
+  const lines = [];
+  if (today.length) {
+    const count = (kind) => today.filter((order) => orderStatus(order).kind === kind).length;
+    const running = count('running');
+    lines.push(
+      `Tổng ${today.length} lệnh: ${count('win')} thắng, ${count('loss')} thua${running ? `, ${running} đang chạy` : ''}`,
+      `Kết quả: ${formatPips(today.reduce((sum, order) => sum + orderPips(order), 0))}`,
+      '',
+      ...[...today].sort(byNumber).map((order) => line(order)),
+    );
+  }
+  if (carried.length) {
+    if (lines.length) lines.push('');
+    lines.push('Lệnh hôm trước vừa xong:');
+    for (const order of [...carried].sort(byNumber)) {
+      lines.push(line(order, ` (${order.signalDate.slice(8)}/${order.signalDate.slice(5, 7)})`));
+    }
+  }
+  lines.push('', 'Tính theo TP cao nhất đã chạm, chưa trừ spread.');
+  return { tone: 'summary', title: `📊 TỔNG KẾT LỆNH ${day}/${month}`, body: lines.join('\n') };
+}
+
+// announce(message, id): tells the members, must be safe to repeat.
+// onChange(order): the order's progress changed.
+function createRtJournal({ requireDb, ordersName, countersName, dateKey, announce, onChange, now = Date.now, log = console.warn }) {
+  const open = new Map(); // id -> order still running
+  let queue = Promise.resolve(); // saves and messages, one after the other
+  const dayOf = (ms) => dateKey(new Date(ms + SUMMARY_LEAD_MS));
+  const orders = () => requireDb().collection(ordersName);
+
+  function enqueue(job) {
+    queue = queue.then(job).catch((error) => log(`RT journal: ${error.message}`));
+    return queue;
+  }
+
+  // Saves a new order with the next number of the day; null when it is known.
+  // `sentAt`: an order that went out earlier without being followed. It is quiet
+  // until the candles since then were read: its past results are not announced.
+  async function add(id, order, symbol, sentAt = 0) {
+    const db = requireDb();
+    const time = sentAt || now();
+    const signalDate = dayOf(time);
+    const ref = orders().doc(id);
+    const counter = db.collection(countersName).doc(`rtOrderNumber_${signalDate}`);
+    const saved = await db.runTransaction(async (transaction) => {
+      const [known, last] = [await transaction.get(ref), await transaction.get(counter)];
+      if (known.exists) return null;
+      const number = (Number(last.data()?.lastNumber) || 0) + 1;
+      const item = {
+        id, number, signalDate, symbol, side: order.side, isBuy: order.side === 'BUY',
+        entry: order.entry, entryFar: order.entryFar, sl: order.sl, originalSl: order.sl,
+        ...Object.fromEntries(order.tps.map((tp, index) => [`tp${index + 1}`, tp])),
+        tpHits: [], breakEvenMoved: false, closed: false, quiet: sentAt > 0,
+        openBar: minuteOf(time), monitorBar: minuteOf(time), openedAt: new Date(time).toISOString(),
+      };
+      transaction.set(counter, { dateKey: signalDate, lastNumber: number }, { merge: true });
+      transaction.set(ref, item);
+      return item;
+    });
+    if (saved) open.set(id, saved);
+    return saved;
+  }
+
+  function advance(order, bars, keepBar) {
+    if (order.closed) return;
+    const { updates, events } = advanceSignal(order, bars, now());
+    const lastBar = updates.monitorBar;
+    if (keepBar) delete updates.monitorBar;
+    const { quiet } = order;
+    Object.assign(order, updates, { quiet: false });
+    if (events.length || quiet) {
+      if (order.closed) order.closedDate = dayOf(quiet ? lastBar * 1000 : now());
+      const state = { ...order, tpHits: [...order.tpHits] };
+      enqueue(async () => {
+        await onChange(state);
+        const message = quiet ? null : resultMessage(state, events);
+        if (message) await announce(message, `${state.id}-${state.tpHits.at(-1) || 'SL'}`);
+      });
+    }
+    if (events.length || !keepBar) {
+      const state = { ...order };
+      enqueue(async () => {
+        await orders().doc(state.id).set(state, { merge: true });
+        if (state.closed) open.delete(state.id);
+      });
+    }
+  }
+
+  return {
+    add,
+    // Live price: results are announced at once.
+    tick(value) {
+      if (!Number.isFinite(value)) return;
+      const time = minuteOf(now());
+      for (const order of open.values()) {
+        if (!order.quiet) advance(order, [{ time, high: value, low: value, close: value }], true);
+      }
+    },
+    // 1-minute candles, for what the live price missed. The minute the order
+    // was opened in is left out: part of it is from before the entry.
+    check(bars, complete) {
+      for (const order of open.values()) {
+        if (!order.quiet || complete) advance(order, bars.filter((bar) => bar.time > order.openBar), !complete);
+      }
+    },
+    // Orders of an earlier run of the server, or of one running next to it.
+    async load() {
+      const snapshot = await orders().where('closed', '==', false).get();
+      for (const document of snapshot.docs) if (!open.has(document.id)) open.set(document.id, document.data());
+    },
+    oldestBar: () => Math.min(...[...open.values()].map((order) => monitorStart(order))),
+    openCount: () => open.size,
+    isQuiet: () => [...open.values()].some((order) => order.quiet),
+    dayOf,
+    // The last day whose summary is due.
+    finishedDay: () => dateKey(new Date(now() - SUMMARY_HOUR * 60 * 60 * 1000)),
+    async summary(key) {
+      await queue;
+      const today = await orders().where('signalDate', '==', key).get();
+      const closed = await orders().where('closedDate', '==', key).get();
+      return summaryMessage(
+        key,
+        today.docs.map((document) => document.data()),
+        closed.docs.map((document) => document.data()).filter((order) => order.signalDate !== key),
+      );
+    },
+    idle: () => queue,
+  };
+}
+
+module.exports = { createRtJournal, resultMessage, summaryMessage };

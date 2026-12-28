@@ -278,8 +278,32 @@ body:not(.tier-vip) .pane-label {
 }
 
 /* ---------- account card (phone menu) ---------- */
-.account-avatar,
 .account-tier {
+  display: none;
+}
+
+.account-avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 50%;
+  background: #3a4153;
+  color: #e8eaf0;
+  font: 700 13px/1 var(--font-ui);
+  cursor: pointer;
+}
+
+.account-avatar:disabled {
+  cursor: default;
+}
+
+/* guests: only the phone menu shows the empty figure */
+.account-avatar:empty {
   display: none;
 }
 
@@ -636,6 +660,110 @@ body.tier-vip .m-sheet .account-avatar {
   cursor: pointer;
 }
 
+.sb-settings button.sb-setting {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+}
+
+.sb-my-avatar {
+  width: 38px;
+  height: 38px;
+}
+
+/* profile picture */
+.av-dialog {
+  width: min(300px, calc(100vw - 48px));
+  box-sizing: border-box;
+  padding: 22px;
+  border: 0;
+  border-radius: 22px;
+  background: #1d2330;
+  color: var(--ui-ink);
+  font: 400 15px/1.45 var(--font-ui);
+  text-align: center;
+}
+
+.av-dialog::backdrop {
+  background: rgba(6, 8, 13, 0.66);
+}
+
+.av-dialog strong {
+  font-size: 17px;
+}
+
+.av-circle {
+  display: grid;
+  place-items: center;
+  width: 112px;
+  height: 112px;
+  margin: 16px auto 18px;
+  border-radius: 50%;
+  background: var(--ui-gold);
+  color: var(--ui-gold-ink);
+  font-size: 44px;
+  font-weight: 800;
+}
+
+.av-dialog button,
+.av-pick {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  height: 44px;
+  margin-top: 8px;
+  border: 0;
+  border-radius: 13px;
+  background: #2c3446;
+  color: var(--ui-ink);
+  font: 600 15px/44px var(--font-ui);
+  cursor: pointer;
+}
+
+.av-dialog button[hidden] {
+  display: none;
+}
+
+.av-pick {
+  background: var(--ui-gold);
+  color: var(--ui-gold-ink);
+}
+
+.av-pick.busy {
+  opacity: 0.5;
+}
+
+.av-pick input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.av-pick:focus-within {
+  outline: 2px solid var(--ui-ink);
+  outline-offset: 2px;
+}
+
+.av-dialog .av-remove {
+  background: none;
+  color: #ff8292;
+}
+
+.av-message {
+  min-height: 21px;
+  margin: 8px 0 0;
+  color: #9aa3b5;
+  font-size: 13.5px;
+}
+
+.av-message.error {
+  color: #ff8292;
+}
+
 .sb-setting small {
   display: block;
   margin-top: 2px;
@@ -769,6 +897,13 @@ body.tier-vip .m-sheet .account-avatar {
   text-align: center;
 }
 
+.sb-head .sb-avatar,
+.sb-empty .sb-avatar {
+  background: url('./hop-keo-avatar.png') center / cover;
+  box-shadow: 0 0 0 2px var(--ui-gold);
+  color: transparent;
+}
+
 .sb-empty .sb-avatar {
   width: 60px;
   height: 60px;
@@ -838,6 +973,21 @@ body.tier-vip .m-sheet .account-avatar {
   font-size: 13px;
 }
 
+.sb-msg > .sb-avatar.rt {
+  background: url('./lenh-avatar.png') center / cover;
+  color: transparent;
+}
+
+.sb-avatar img,
+.account-avatar img,
+.av-circle img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
 .sb-msg > .sb-avatar:empty {
   visibility: hidden;
 }
@@ -880,6 +1030,57 @@ body.tier-vip .m-sheet .account-avatar {
 .mine.last .sb-text:last-child {
   border-bottom-left-radius: 19px;
   border-bottom-right-radius: 6px;
+}
+
+.sb-quote {
+  display: block;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 -12px;
+  padding: 7px 13px 17px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 15px;
+  background: #191f2b;
+  color: #aab2c2;
+  font: 400 13px/1.4 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sb-quote b,
+.sb-quote span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb-quote b {
+  color: var(--ui-ink);
+  font-weight: 600;
+}
+
+.sb-quote ~ .sb-text,
+.sb-quote ~ .sb-picture {
+  position: relative;
+}
+
+.sb-msg.found .sb-body {
+  animation: sb-found 1.4s ease-out;
+}
+
+@keyframes sb-found {
+  0%,
+  40% {
+    border-radius: 19px;
+    box-shadow: 0 0 0 3px var(--ui-gold);
+  }
+
+  100% {
+    border-radius: 19px;
+    box-shadow: 0 0 0 3px transparent;
+  }
 }
 
 .sb-picture {
@@ -1113,6 +1314,35 @@ body.tier-vip .m-sheet .account-avatar {
 
 .sb-order .sl dd {
   color: #ff6f82;
+}
+
+.sb-order .hit dt::after {
+  content: ' ✓';
+  color: var(--ui-green);
+  font-weight: 800;
+}
+
+.sb-order .sl.hit dt::after {
+  content: ' ✕';
+  color: #ff6f82;
+}
+
+/* what became of an order: TP, SL, summary */
+.sb-text[class*='tone-'] {
+  border-left: 3px solid #e2b64b;
+}
+
+.sb-text[class*='tone-']::first-line {
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.sb-text.tone-win {
+  border-left-color: var(--ui-green);
+}
+
+.sb-text.tone-loss {
+  border-left-color: #ff6f82;
 }
 
 .sb-order p {

@@ -14,12 +14,14 @@ Khi giá XAUUSD quay lại chạm ô RT SELL / RT BUY còn hiệu lực của kh
 
 - Entry: vùng tính từ mép ô M30 gần giá; chờ nến M5 đóng cùng chiều rồi mới vào. SL: sau ô 2 giá, trong khoảng 10–15 giá. TP1/TP2/TP3: 10/20/30 giá.
 - Cách tính nằm ở `rtOrder` trong `rt-alerts.js`.
+- Mỗi lệnh có số trong ngày (Lệnh 1, Lệnh 2…). Lệnh tính là khớp ngay khi giá chạm Entry, rồi máy chủ báo tiếp khi chạm TP1, TP2, TP3 hoặc SL. Sau TP1 mà giá quay về entry thì lệnh đóng, không báo, vẫn tính TP đã ăn.
+- 22:00 hằng ngày gửi tổng kết: số thắng, thua, tổng pip (tính theo TP cao nhất đã chạm, chưa trừ spread). Lệnh mở sau 22:00 tính cho ngày hôm sau. Phần này nằm ở `rt-journal.js`, lưu ở bảng `craziiRtOrders`.
 
 Kèo theo mũi tên BUY/SELL không gửi về điện thoại nữa, chỉ còn gửi Telegram.
 
 ## Hộp kèo
 
-Nút **Hộp kèo** (chỉ VIP) mở khung chat có mọi lệnh RT M30 và tin admin nhắn. Admin nhắn chữ, gắn ảnh, sửa và xóa được; để biểu tượng chuông trong ô nhập sáng vàng thì mọi tài khoản VIP đã bật 🔔 được báo, kể cả admin vừa gửi. Sửa tin không báo lại. Ai cũng thả cảm xúc được. Bấm vào thông báo là mở Hộp kèo. Trên điện thoại, nút tròn vàng ở góc trái dưới biểu đồ cũng mở Hộp kèo.
+Nút **Hộp kèo** (chỉ VIP) mở khung chat có mọi lệnh RT M30 và tin admin nhắn. Admin nhắn chữ, gắn ảnh, sửa và xóa được; để biểu tượng chuông trong ô nhập sáng vàng thì mọi tài khoản VIP đã bật 🔔 được báo, kể cả admin vừa gửi. Sửa tin không báo lại. Ai cũng thả cảm xúc được. Ai nhắn được thì cũng trả lời được một tin cụ thể (bấm mặt cười cạnh tin → Trả lời); bấm phần trích là nhảy về tin gốc. Mọi tài khoản đổi được ảnh đại diện ở vòng tròn cạnh tên, hoặc nút ba chấm trong Hộp kèo. Bấm vào thông báo là mở Hộp kèo. Trên điện thoại, nút tròn vàng ở góc trái dưới biểu đồ cũng mở Hộp kèo.
 
 🔔 bật tắt riêng cho từng máy, nên mỗi điện thoại phải bấm bật một lần. Trong Hộp kèo, nút ba chấm có công tắc **Tiếng kêu**: tắt thì mọi thông báo của máy đó vẫn hiện nhưng không kêu, không rung.
 

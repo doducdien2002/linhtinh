@@ -72,6 +72,14 @@ function createFeed({ requireDb, postsName, imagesName, now = Date.now }) {
     return saved;
   }
 
+  // Changes made by the server itself; nothing to do when the message is gone.
+  async function update(id, changes) {
+    if (!(await requireDb().collection(postsName).doc(id).get()).exists) return;
+    await save(id, changes);
+    const post = (await list()).find((item) => item.id === id);
+    if (post) Object.assign(post, changes);
+  }
+
   async function edit(id, input) {
     const post = await find(id);
     const keeps = input.image === undefined && post.hasImage;
@@ -106,7 +114,7 @@ function createFeed({ requireDb, postsName, imagesName, now = Date.now }) {
     if (posts) posts = posts.filter((item) => item.id !== id);
   }
 
-  return { list, find, add, edit, react, image, remove };
+  return { list, find, add, update, edit, react, image, remove };
 }
 
 // At most `max` messages per person in `windowMs`.

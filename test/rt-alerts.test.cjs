@@ -55,8 +55,8 @@ test('BUY zones fire when price comes down to the top edge', () => {
 test('SELL order: entry at the near edge, SL behind the zone, TP 10/20/30', () => {
   const order = rtOrder({ side: 'sell', bottom: 3630, top: 3641 }, 3630.4);
   assert.deepEqual(order, { side: 'SELL', entry: 3630, entryFar: 3638, sl: 3643, tps: [3620, 3610, 3600] });
-  assert.deepEqual(rtOrderMessage(order, 'XAUUSD'), {
-    title: '🔴 SELL XAUUSD · RT M30',
+  assert.deepEqual(rtOrderMessage(order, 'XAUUSD', 3), {
+    title: '🔴 LỆNH 3 · SELL XAUUSD · RT M30',
     body: 'Entry: 3630.0 - 3638.0 (ô M30)\nSL: 3643.0\nTP1: 3620.0 | TP2: 3610.0 | TP3: 3600.0\n👉 M5 đóng nến đỏ thì vào SELL',
   });
 });

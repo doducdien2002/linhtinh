@@ -18,7 +18,8 @@
   const fileInput = form.querySelector('[type=file]');
   const notifyRow = form.querySelector('.sb-notify');
   const notifyInput = notifyRow.querySelector('input');
-  const editRow = form.querySelector('.sb-editing');
+  const editRow = form.querySelector('.sb-changing');
+  const replyRow = form.querySelector('.sb-replying');
   const preview = form.querySelector('.sb-preview');
   const send = form.querySelector('[type=submit]');
   const message = panel.querySelector('.sb-message');
@@ -44,6 +45,7 @@
   let state = { canPost: false, isAdmin: false, membersCanChat: false };
   let picture = ''; // new picture, a data URL
   let editing = null; // { id, hasImage }: the message being changed
+  let replying = ''; // id of the message being answered
   let onlyOrders = false;
   let picker = ''; // id of the message whose menu is open
   let menuOpen = false;
@@ -107,18 +109,24 @@
     const card = node('div', 'sb-order');
     const price = (value) => Number(value).toFixed(1);
     const head = node('div', 'sb-order-head');
-    head.append(node('b', '', order.side), node('span', '', 'XAUUSD'), node('em', '', 'RT M30'));
+    head.append(node('b', '', order.side), node('span', '', order.number ? `XAUUSD · Lệnh ${order.number}` : 'XAUUSD'), node('em', '', 'RT M30'));
     const levels = node('dl');
+    const hits = order.tpHits || [];
     const level = (label, value, className) => {
       const cell = node('div', className);
       cell.append(node('dt', '', label), node('dd', '', value));
       levels.append(cell);
     };
     level('Entry', `${price(order.entry)} – ${price(order.entryFar)}`, 'entry');
-    level('SL', price(order.sl), 'sl');
-    order.tps.forEach((tp, index) => level(`TP${index + 1}`, price(tp), 'tp'));
+    level('SL', price(order.sl), order.result === 'SL' ? 'sl hit' : 'sl');
+    order.tps.forEach((tp, index) => level(`TP${index + 1}`, price(tp), hits.includes(`TP${index + 1}`) ? 'tp hit' : 'tp'));
     card.append(head, levels);
-    card.append(node('p', '', `Chờ M5 đóng nến ${order.side === 'BUY' ? 'xanh' : 'đỏ'} rồi vào ${order.side}`));
+    let status = `Chờ M5 đóng nến ${order.side === 'BUY' ? 'xanh' : 'đỏ'} rồi vào ${order.side}`;
+    if (order.result === 'SL') status = 'Đã chạm SL, lệnh đóng';
+    else if (order.result === 'BE') status = `Đã ăn ${hits.at(-1)}, lệnh đóng`;
+    else if (order.result) status = 'Đủ 3 TP, lệnh xong';
+    else if (hits.length) status = `Đã ăn ${hits.at(-1)}, đang chạy tiếp`;
+    card.append(node('p', '', status));
     return card;
   }
 
@@ -173,13 +181,42 @@
     }
     menu.append(bar);
     const canEdit = post.kind === 'admin' ? state.isAdmin : post.kind === 'member' && post.mine && state.canPost;
-    if (canEdit || state.isAdmin || post.mine) {
-      const links = node('div', 'sb-links');
-      if (canEdit) links.append(action('', 'Sửa', () => startEdit(post)));
-      links.append(action('danger', 'Xóa', (event) => removePost(post, event.currentTarget)));
-      menu.append(links);
-    }
+    const canDelete = canEdit || state.isAdmin || post.mine;
+    const links = node('div', 'sb-links');
+    if (state.canPost) links.append(action('', 'Trả lời', () => startReply(post)));
+    if (canEdit) links.append(action('', 'Sửa', () => startEdit(post)));
+    if (canDelete) links.append(action('danger', 'Xóa', (event) => removePost(post, event.currentTarget)));
+    if (links.childElementCount) menu.append(links);
     return menu;
+  }
+
+  const nameOf = (post) => (post.kind === 'rt' ? 'Lệnh tự động' : post.author || 'Admin');
+
+  // One line about a message, for the quote above an answer.
+  function excerpt(post) {
+    if (post.order) return `${post.order.side} XAUUSD${post.order.number ? ` · Lệnh ${post.order.number}` : ''} · ${Number(post.order.entry).toFixed(1)}`;
+    return post.text ? post.text.split('\n')[0].slice(0, 120) : 'Ảnh';
+  }
+
+  function quote(post) {
+    const original = posts.find((item) => item.id === post.replyTo);
+    const box = action('sb-quote', '', () => original && showPost(original.id));
+    if (original) box.append(node('b', '', original.mine ? 'Bạn' : nameOf(original)), node('span', '', excerpt(original)));
+    else box.append(node('span', '', 'Tin gốc không còn nữa'));
+    return box;
+  }
+
+  function showPost(id) {
+    if (onlyOrders) {
+      onlyOrders = false;
+      draw();
+    }
+    const element = drawn.get(id)?.element;
+    if (!element) return;
+    element.scrollIntoView({ block: 'center' });
+    element.classList.remove('found');
+    void element.offsetWidth; // restarts the highlight
+    element.classList.add('found');
   }
 
   const sender = (post) => (post.mine ? 'me' : `${post.kind}:${post.author || ''}`);
@@ -192,15 +229,23 @@
     const item = node('article', `sb-msg ${post.kind}${post.mine ? ' mine' : ''}${last ? ' last' : ''}`);
     if (side) item.classList.add(side === 'BUY' ? 'buy' : 'sell');
     if (!post.mine) {
-      const name = post.kind === 'rt' ? 'Lệnh tự động' : post.author || 'Admin';
+      const name = nameOf(post);
       if (first) item.append(node('div', 'sb-name', name));
       const initial = post.kind === 'member' ? name.trim().charAt(0).toUpperCase() : 'KC';
-      item.append(node('span', `sb-avatar ${post.kind}`, last ? initial : ''));
+      const face = node('span', `sb-avatar ${post.kind}`, last ? initial : '');
+      if (last && post.avatar) {
+        const image = node('img');
+        image.alt = '';
+        image.src = `/api/avatar/${post.avatar}`;
+        face.replaceChildren(image);
+      }
+      item.append(face);
     }
 
     const body = node('div', 'sb-body');
+    if (post.replyTo) body.append(quote(post));
     if (post.order) body.append(orderCard(post.order));
-    else if (post.text) body.append(node('p', 'sb-text', post.text));
+    else if (post.text) body.append(node('p', post.tone ? `sb-text tone-${post.tone}` : 'sb-text', post.text));
     if (post.hasImage) {
       const holder = action('sb-picture', 'Đang tải ảnh…', () => {});
       holder.dataset.id = post.id;
@@ -268,7 +313,8 @@
       const last = !together(post, shown[index + 1]);
       ids.add(post.id);
       // An unchanged message keeps its element, so pictures do not flicker.
-      const key = JSON.stringify([post, state, picker === post.id, first, last]);
+      const original = post.replyTo && posts.find((item) => item.id === post.replyTo);
+      const key = JSON.stringify([post, state, picker === post.id, first, last, original && excerpt(original)]);
       if (drawn.get(post.id)?.key !== key) drawn.set(post.id, { key, element: bubble(post, first, last) });
       elements.push(drawn.get(post.id).element);
     });
@@ -347,6 +393,7 @@
       await call('delete', { id: post.id });
       picker = '';
       if (editing?.id === post.id) stopEdit();
+      if (replying === post.id) stopReply();
       say('');
       await refreshNow();
     } catch (error) {
@@ -369,7 +416,24 @@
     fileInput.value = '';
   }
 
+  function startReply(post) {
+    if (editing) stopEdit();
+    replying = post.id;
+    replyRow.querySelector('span').textContent = `Trả lời ${post.mine ? 'chính bạn' : nameOf(post)}: ${excerpt(post)}`;
+    replyRow.hidden = false;
+    picker = '';
+    draw();
+    say('');
+    textInput.focus();
+  }
+
+  function stopReply() {
+    replying = '';
+    replyRow.hidden = true;
+  }
+
   function startEdit(post) {
+    stopReply();
     editing = { id: post.id, hasImage: post.hasImage };
     textInput.value = post.text;
     setPicture('');
@@ -447,6 +511,7 @@
     if (editing) editing.hasImage = false;
   });
   form.querySelector('.sb-stop-edit').addEventListener('click', stopEdit);
+  form.querySelector('.sb-stop-reply').addEventListener('click', stopReply);
   textInput.addEventListener('input', fitText);
   textInput.addEventListener('keydown', (event) => {
     // Enter sends on a computer; on a phone it makes a new line.
@@ -476,7 +541,8 @@
         await call('edit', payload);
         stopEdit();
       } else {
-        const { sent } = await call('post', { text, image: picture, notify: notifyInput.checked });
+        const { sent } = await call('post', { text, image: picture, notify: notifyInput.checked, replyTo: replying });
+        stopReply();
         textInput.value = '';
         setPicture('');
         fitText();
@@ -599,6 +665,7 @@
       picker = '';
       draw();
     } else if (editing) stopEdit();
+    else if (replying) stopReply();
     else close();
   });
 
@@ -620,6 +687,7 @@
       posts = [];
       list.replaceChildren();
       stopEdit();
+      stopReply();
       if (!user) close();
       refreshNow();
     }
@@ -641,6 +709,7 @@
     lastCheck = Date.now();
     refresh();
   }, 2000);
+  document.addEventListener('crazii-avatar', refreshNow);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') refresh();
   });

@@ -5,6 +5,8 @@ const crypto = require('crypto');
 const { tv } = require('tradingview-api-adapter');
 const { computeLevels, computeSessionLevels, computeIndicators, computeRtZones } = require('./indicator-engine');
 const { RT_ALERT_FRAMES, rtOrder, rtOrderMessage, createRtWatcher } = require('./rt-alerts');
+const { createRtJournal } = require('./rt-journal');
+const { createAvatars } = require('./avatars');
 const { createProfileService } = require('./volume-profile');
 const {
   advanceSignal, mergeSignalProgress, monitorStart, normalizeTpHits, signalResultPips, signalTargets, tradeLevels,
@@ -79,6 +81,8 @@ const blockedFileNames = new Set([
   'signal-outcome.js',
   'learn-access.js',
   'rt-alerts.js',
+  'rt-journal.js',
+  'avatars.js',
   'client-code.js',
   'signal-feed.js',
   'auth-sessions.js',
@@ -1184,6 +1188,7 @@ async function handleAuthAdmin(req, res, url) {
         if (session.userId === removed.id) revokeSession(session, 'disabled');
       });
       await saveAuthStore(store);
+      await avatars.set(removed.id, '').catch((error) => console.warn(`Avatar not removed: ${error.message}`));
       sendJson(res, 200, { ok: true });
       return;
     }
@@ -2256,6 +2261,30 @@ async function buildDailySummary(db, dateKey) {
   ].join('\n');
 }
 
+// The RT orders' own summary at 22:00, in the box and on the phones. A server
+// that was down then sends it as soon as it is back.
+let rtSummaryDay = '';
+let rtSummaryRunning = false;
+async function sendRtSummaryIfDue() {
+  const day = rtJournal.finishedDay();
+  if (rtSummaryRunning || rtSummaryDay === day || !getFirestore()) return;
+  rtSummaryRunning = true;
+  try {
+    const doneRef = runtimeDoc(`rtSummary_${day}`);
+    if (!(await doneRef.get()).exists) {
+      if (!await checkRtOrders()) return; // tried again in 30 seconds
+      const message = await rtJournal.summary(day);
+      if (message) await announceRtResult(message, `summary-${day}`, 12 * 60 * 60);
+      await doneRef.set({ day, sentAt: nowIso(), empty: !message });
+    }
+    rtSummaryDay = day;
+  } catch (error) {
+    console.warn(`RT summary failed: ${error.message}`);
+  } finally {
+    rtSummaryRunning = false;
+  }
+}
+
 async function sendDailySummaryIfDue() {
   if (dailySummaryRunning) return;
   const parts = new Intl.DateTimeFormat('en-GB', {
@@ -2459,6 +2488,47 @@ const memberChat = createFeed({
   imagesName: process.env.FIRESTORE_MEMBER_CHAT_IMAGES_COLLECTION || 'craziiMemberChatImages',
 });
 const limitMemberChat = createRateLimit(8, 60 * 1000);
+const avatars = createAvatars({
+  requireDb: requireFirestore,
+  ownersName: process.env.FIRESTORE_AVATARS_COLLECTION || 'craziiAvatars',
+  imagesName: process.env.FIRESTORE_AVATAR_IMAGES_COLLECTION || 'craziiAvatarImages',
+});
+const limitAvatarChanges = createRateLimit(10, 10 * 60 * 1000);
+
+// Everyone who is signed in, VIP or not. Without `image` it only answers which
+// picture the account has now.
+async function handleAccountAvatar(req, res) {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { ok: false, error: 'Method not allowed' });
+    return;
+  }
+  if (rejectCrossOrigin(req, res)) return;
+  try {
+    const payload = await readJsonBody(req, 100000);
+    const { user } = await resolveSession(await loadAuthStore(), payload, req);
+    if (payload.image !== undefined) limitAvatarChanges(user.id);
+    const avatar = payload.image === undefined ? await avatars.keyOf(user.id) : await avatars.set(user.id, payload.image);
+    sendJson(res, 200, { ok: true, avatar });
+  } catch (error) {
+    sendJson(res, error.status || 400, { ok: false, error: error.message || 'Không xử lý được.', reason: error.reason });
+  }
+}
+
+async function sendAvatarImage(res, key) {
+  const image = await avatars.read(key).catch(() => null);
+  if (!image) {
+    sendJson(res, 404, { ok: false, error: 'Không tìm thấy ảnh.' });
+    return;
+  }
+  // A key always means the same picture.
+  res.writeHead(200, {
+    'Content-Type': 'image/jpeg',
+    'Content-Length': image.length,
+    'Cache-Control': 'private, max-age=604800, immutable',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(image);
+}
 let signalBoxSettings = null;
 
 async function loadSignalBoxSettings() {
@@ -2487,15 +2557,28 @@ async function notifyFeedPost(post) {
   return { members: results.filter((count) => count > 0).length, devices: results.reduce((sum, count) => sum + count, 0) };
 }
 
+async function viewFeedPost(post, userId) {
+  return { ...viewPost(post, userId), avatar: await avatars.keyOf(post.authorId) };
+}
+
+// The message somebody answers: only its id is kept, the page has the rest.
+async function readReplyTo(payload) {
+  const id = String(payload.replyTo || '');
+  if (!id) return {};
+  if (!/^[\w-]{1,120}$/.test(id)) throw sessionError(400, 'Không tìm thấy tin này.');
+  await (id.startsWith('msg_') ? memberChat : signalFeed).find(id);
+  return { replyTo: id };
+}
+
 async function runSignalFeedAction(action, payload, user) {
   const isAdmin = user.role === 'admin';
   const settings = await loadSignalBoxSettings();
   const canPost = isAdmin || settings.membersCanChat;
 
   if (action === 'list') {
-    const posts = [...await signalFeed.list(), ...await memberChat.list()]
+    const posts = await Promise.all([...await signalFeed.list(), ...await memberChat.list()]
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
-      .map((post) => viewPost(post, user.id));
+      .map((post) => viewFeedPost(post, user.id)));
     return { posts, canPost, isAdmin, membersCanChat: settings.membersCanChat };
   }
 
@@ -2510,14 +2593,15 @@ async function runSignalFeedAction(action, payload, user) {
   if (action === 'post') {
     if (!canPost) throw sessionError(403, 'Admin đang tắt chat của thành viên.');
     const { text, image } = cleanPost(payload);
+    const reply = await readReplyTo(payload);
     if (!isAdmin) {
       limitMemberChat(user.id);
       // Never show an e-mail address to the other members.
       const author = String(user.displayName || '').split('@')[0].trim().slice(0, 40) || 'Thành viên';
-      const post = await memberChat.add({ id: createId('msg'), kind: 'member', text, author, authorId: user.id }, image);
-      return { post: viewPost(post, user.id), sent: null };
+      const post = await memberChat.add({ id: createId('msg'), kind: 'member', text, author, authorId: user.id, ...reply }, image);
+      return { post: await viewFeedPost(post, user.id), sent: null };
     }
-    const post = await signalFeed.add({ id: createId('post'), kind: 'admin', text, author: 'Admin', authorId: user.id }, image);
+    const post = await signalFeed.add({ id: createId('post'), kind: 'admin', text, author: 'Admin', authorId: user.id, ...reply }, image);
     // The message is saved: a push problem is reported, not treated as a failure.
     let sent = null;
     if (payload.notify !== false) {
@@ -2526,7 +2610,7 @@ async function runSignalFeedAction(action, payload, user) {
         return { members: 0, devices: 0, failed: true };
       });
     }
-    return { post: viewPost(post, user.id), sent };
+    return { post: await viewFeedPost(post, user.id), sent };
   }
 
   const id = String(payload.id || '');
@@ -2538,7 +2622,7 @@ async function runSignalFeedAction(action, payload, user) {
     return { image };
   }
   if (action === 'react') {
-    return { post: viewPost(await feed.react(id, user.id, String(payload.emoji || '')), user.id) };
+    return { post: await viewFeedPost(await feed.react(id, user.id, String(payload.emoji || '')), user.id) };
   }
   if (action === 'edit' || action === 'delete') {
     const post = await feed.find(id);
@@ -2547,7 +2631,7 @@ async function runSignalFeedAction(action, payload, user) {
       // Admins edit any admin message; nobody rewrites what a member said.
       const allowed = post.kind === 'admin' ? isAdmin : post.kind === 'member' && own && canPost;
       if (!allowed) throw sessionError(403, 'Bạn không sửa được tin này.');
-      return { post: viewPost(await feed.edit(id, payload), user.id) };
+      return { post: await viewFeedPost(await feed.edit(id, payload), user.id) };
     }
     if (!isAdmin && !own) throw sessionError(403, 'Bạn không xóa được tin này.');
     await feed.remove(id);
@@ -2585,7 +2669,94 @@ const rtWatcher = createRtWatcher({
     sendRtOrder(zone, price).catch((error) => console.warn(`RT order failed: ${error.message}`));
   },
 });
-const onRtPrice = (price) => rtWatcher.tick(price);
+const onRtPrice = (price) => {
+  rtJournal.tick(price);
+  rtWatcher.tick(price);
+};
+
+// Every order is followed to its last TP or its SL (rt-journal.js).
+const rtPostId = (orderId) => `rt-${orderId.replace(/:/g, '-')}`;
+const rtJournal = createRtJournal({
+  requireDb: requireFirestore,
+  ordersName: process.env.FIRESTORE_RT_ORDERS_COLLECTION || 'craziiRtOrders',
+  countersName: runtimeCollectionName,
+  dateKey: currentSignalNumberDateKey,
+  announce: announceRtResult,
+  onChange: (order) => signalFeed.update(rtPostId(order.id), {
+    order: { ...rtCardOrder(order), tpHits: order.tpHits, result: order.closed ? order.closeResult : '' },
+  }),
+});
+
+const rtCardOrder = (order) => ({
+  number: order.number,
+  side: order.side,
+  entry: order.entry,
+  entryFar: order.entryFar,
+  sl: order.originalSl,
+  tps: [order.tp1, order.tp2, order.tp3],
+});
+
+async function pushToSignalMembers(notification, deliveryId) {
+  const recipients = await signalAlertRecipients(requireFirestore());
+  const results = await Promise.all(recipients.map((userId) => (
+    sendWebPushToUser(userId, { ...notification, url: SIGNAL_BOX_URL }, deliveryId, { signals: true }).catch((error) => {
+      console.warn(`RT push failed for ${userId}: ${error.message}`);
+      return 0;
+    })
+  )));
+  const sent = results.reduce((sum, count) => sum + count, 0);
+  console.log(`${notification.title}: pushed to ${sent} device(s) of ${recipients.length} member(s).`);
+}
+
+// A TP, SL or the summary: into the box and to the phones. During a deploy two
+// servers run side by side; the one that saves the message first sends it.
+async function announceRtResult(message, id, ttl) {
+  const post = { id: `rtr-${id.replace(/:/g, '-')}`, kind: 'rt', tone: message.tone, text: `${message.title}\n${message.body}` };
+  const added = await signalFeed.add(post).catch((error) => {
+    console.warn(`RT result not saved in the box: ${error.message}`);
+    return post;
+  });
+  if (added) await pushToSignalMembers({ title: message.title, body: message.body, ttl }, `rtr:${id}`);
+}
+
+// TPs and SL reached while the live price was not there (restart, feed down).
+let rtCheck = null;
+function checkRtOrders() {
+  rtCheck = rtCheck || runRtCheck().finally(() => {
+    rtCheck = null;
+  });
+  return rtCheck;
+}
+
+// Orders in the box that were sent without a number (by an older version, or
+// when saving failed) are numbered and followed from the time they were sent.
+const rtAdopted = new Set();
+async function adoptRtOrders() {
+  const posts = [...await signalFeed.list()].reverse();
+  for (const { id, order, createdAt } of posts) {
+    if (!order || order.number || rtAdopted.has(id)) continue;
+    if (rtJournal.dayOf(Date.parse(createdAt)) < rtJournal.finishedDay()) continue;
+    await rtJournal.add(id.replace(/^rt-/, '').replace(/-/g, ':'), order, RT_ALERT_SYMBOL, Date.parse(createdAt));
+    rtAdopted.add(id);
+  }
+}
+
+// true: every order is up to date.
+async function runRtCheck() {
+  if (!getFirestore()) return false;
+  try {
+    await rtJournal.load();
+    await adoptRtOrders();
+    if (rtJournal.openCount()) {
+      const feed = await fetchMonitorBars(RT_ALERT_SYMBOL, rtJournal.oldestBar());
+      rtJournal.check(feed.bars, feed.complete);
+    }
+    return !rtJournal.isQuiet();
+  } catch (error) {
+    console.warn(`RT orders check failed: ${error.message}`);
+    return false;
+  }
+}
 
 async function sendRtOrder(zone, price) {
   const order = rtOrder(zone, price);
@@ -2593,22 +2764,18 @@ async function sendRtOrder(zone, price) {
     console.log(`RT order ${zone.id}: not sent, price ${price} is already past the zone.`);
     return;
   }
-  const db = getFirestore();
-  if (!db) return;
-  const message = rtOrderMessage(order, RT_ALERT_SYMBOL);
+  if (!getFirestore()) return;
+  const saved = await rtJournal.add(zone.id, order, RT_ALERT_SYMBOL).catch((error) => {
+    console.warn(`RT order not numbered: ${error.message}`);
+    return { number: 0 };
+  });
+  if (!saved) return; // sent before a restart
+  if (saved.number) order.number = saved.number;
+  const message = rtOrderMessage(order, RT_ALERT_SYMBOL, order.number);
   // Kept in the signal box too; a failure there must not stop the notification.
-  await signalFeed.add({ id: `rt-${zone.id.replace(/:/g, '-')}`, kind: 'rt', title: message.title, text: message.body, order })
+  await signalFeed.add({ id: rtPostId(zone.id), kind: 'rt', title: message.title, text: message.body, order })
     .catch((error) => console.warn(`RT order not saved in the box: ${error.message}`));
-  const notification = { ...message, url: SIGNAL_BOX_URL, requireInteraction: true };
-  const recipients = await signalAlertRecipients(db);
-  const results = await Promise.all(recipients.map((userId) => (
-    sendWebPushToUser(userId, notification, `rt:${RT_ALERT_SYMBOL}:${zone.id}`, { signals: true }).catch((error) => {
-      console.warn(`RT push failed for ${userId}: ${error.message}`);
-      return 0;
-    })
-  )));
-  const sent = results.reduce((sum, count) => sum + count, 0);
-  console.log(`RT order ${zone.id} at ${price}: pushed to ${sent} device(s) of ${recipients.length} member(s).`);
+  await pushToSignalMembers({ ...message, requireInteraction: true }, `rt:${RT_ALERT_SYMBOL}:${zone.id}`);
 }
 
 async function refreshRtZones() {
@@ -3277,6 +3444,16 @@ async function handleRequest(req, res) {
     return;
   }
 
+  if (url.pathname === '/api/account/avatar') {
+    handleAccountAvatar(req, res);
+    return;
+  }
+
+  if (url.pathname.startsWith('/api/avatar/')) {
+    sendAvatarImage(res, url.pathname.slice('/api/avatar/'.length));
+    return;
+  }
+
   if (url.pathname.startsWith('/api/feed/')) {
     handleSignalFeedApi(req, res, url);
     return;
@@ -3451,7 +3628,10 @@ server.listen(port, host, () => {
   setInterval(scanForNewSignal, 5000);
   refreshRtZones();
   setInterval(refreshRtZones, RT_ALERT_REFRESH_MS);
+  checkRtOrders();
+  setInterval(checkRtOrders, RT_ALERT_REFRESH_MS);
   setInterval(sendDailySummaryIfDue, 30000);
+  setInterval(sendRtSummaryIfDue, 30000);
   startKeepAlive();
   // Prepare the browser scripts now, so the first visitor does not wait.
   for (const file of fs.readdirSync(root)) {

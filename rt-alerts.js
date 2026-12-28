@@ -35,11 +35,11 @@ function rtOrder(zone, price) {
 }
 
 // Four short lines, so a locked phone shows all of it.
-function rtOrderMessage(order, symbol) {
+function rtOrderMessage(order, symbol, number) {
   const price = (value) => value.toFixed(1);
   const icon = order.side === 'BUY' ? '🟢' : '🔴';
   return {
-    title: `${icon} ${order.side} ${symbol} · RT M30`,
+    title: `${icon} ${number ? `LỆNH ${number} · ` : ''}${order.side} ${symbol} · RT M30`,
     body: [
       `Entry: ${price(order.entry)} - ${price(order.entryFar)} (ô M30)`,
       `SL: ${price(order.sl)}`,

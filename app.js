@@ -927,6 +927,7 @@ function syncAuthUi() {
   }
   if (el.logout) el.logout.textContent = loggedIn ? 'Thoát' : 'Đăng nhập';
   el.logout?.classList.toggle('login-cta', !loggedIn);
+  document.dispatchEvent(new Event('crazii-auth')); // avatar.js
   el.adminButton?.classList.toggle('hidden', authState.user?.role !== 'admin');
   window.CraziiLearn?.setUser(loggedIn ? authState.user : null);
   if (el.pushNotificationButton) el.pushNotificationButton.disabled = !loggedIn;
