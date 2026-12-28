@@ -767,6 +767,7 @@ const VIP_LOCKED_SELECTORS = [
   '#buySellToggleButton',
   '#signalToggleButton',
   '#pushNotificationButton',
+  '#signalBoxButton',
   '#priceAlertButton',
   '#advancedControlsButton',
 ];

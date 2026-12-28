@@ -12,7 +12,7 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="stylesheet" href="./fonts/fonts.css?v=1" />
     <link rel="stylesheet" href="./styles.css?v=20261228-rtpush" />
-    <link rel="stylesheet" href="./customer-ui.css?v=20261228-ui3" />
+    <link rel="stylesheet" href="./customer-ui.css?v=20261228-chat2" />
     <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.1.0/dist/lightweight-charts.standalone.production.js"></script>
     <style>
       .admin-tabs { display: flex; gap: 8px; margin-bottom: 12px; }
@@ -112,6 +112,7 @@
           <button class="icon-button" type="button" data-action="zoom-out" aria-label="Thu nhỏ" title="Thu nhỏ">&#8722;</button>
           <button class="icon-button" type="button" data-action="zoom-in" aria-label="Phóng to" title="Phóng to">+</button>
           <button id="reloadButton" class="icon-button" type="button" aria-label="Tải lại" title="Tải lại">&#8635;</button>
+          <button id="signalBoxButton" class="signal-box-button" type="button" title="Hộp kèo: lệnh RT M30 và kèo admin gửi">Hộp kèo</button>
           <button id="pushNotificationButton" class="icon-button" type="button" aria-label="Bật thông báo màn hình khóa" title="Bật thông báo màn hình khóa" disabled>&#128276;</button>
           <button id="priceAlertButton" class="icon-button" type="button" aria-label="Cảnh báo giá" title="Cảnh báo giá: báo về điện thoại khi giá chạm mức" aria-expanded="false" aria-controls="priceAlertPanel">&#9200;</button>
           <button class="icon-button" type="button" data-action="fullscreen" aria-label="Toàn màn hình" title="Toàn màn hình">&#9974;</button>
@@ -296,6 +297,36 @@
       </form>
     </section>
 
+    <section id="signalBox" class="signal-box" role="dialog" aria-label="Hộp kèo" hidden>
+      <div class="sb-window">
+        <header class="sb-head">
+          <span class="sb-avatar" aria-hidden="true">KC</span>
+          <div class="sb-title"><strong>Hộp kèo</strong><small></small></div>
+          <button type="button" class="sb-icon sb-menu-button" aria-label="Cài đặt chat" aria-expanded="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg></button>
+          <button type="button" class="sb-icon sb-close" aria-label="Đóng"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </header>
+        <label class="sb-open-chat" hidden><span>Mở chat cho thành viên<small>Thành viên VIP nhắn được trong khung này</small></span><input type="checkbox" role="switch" /></label>
+        <div class="sb-tabs" role="group" aria-label="Lọc tin" hidden>
+          <button type="button" data-orders="" aria-pressed="true">Tất cả</button>
+          <button type="button" data-orders="1" aria-pressed="false">Chỉ kèo</button>
+        </div>
+        <div class="sb-list"></div>
+        <div class="sb-message" role="status"></div>
+        <p class="sb-closed" hidden>Chỉ admin nhắn được, bạn vẫn thả cảm xúc được</p>
+        <form class="sb-form" hidden>
+          <div class="sb-editing" hidden><span>Đang sửa tin</span><button type="button" class="sb-stop-edit">Hủy</button></div>
+          <div class="sb-preview" hidden><img alt="Ảnh sắp gửi" src="data:," /><button type="button" class="sb-remove-picture" aria-label="Bỏ ảnh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button></div>
+          <div class="sb-tools">
+            <label class="sb-file" title="Gắn ảnh"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3.5"/><circle cx="8.5" cy="10" r="1.6"/><path d="M4 17l5-4.5 3.5 3 3.5-3.5 5 4.5"/></svg><input type="file" accept="image/*" aria-label="Gắn ảnh" /></label>
+            <textarea rows="1" maxlength="2000" aria-label="Nội dung tin nhắn"></textarea>
+            <label class="sb-notify" hidden><input type="checkbox" checked aria-label="Báo về điện thoại thành viên" /><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10a6 6 0 0112 0c0 5 2 6.5 2 6.5H4S6 15 6 10zM10 20h4"/><path class="off" d="M4 4l16 16"/></svg></label>
+            <button type="submit" aria-label="Gửi" title="Gửi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+          </div>
+        </form>
+      </div>
+    </section>
+    <div id="signalBoxViewer" class="sb-viewer" hidden><img alt="Ảnh kèo phóng to" src="data:," /></div>
+
     <section id="priceAlertPanel" class="price-alert-panel hidden" role="dialog" aria-label="Cảnh báo giá">
       <header class="pa-head">
         <strong>⏰ Cảnh báo giá</strong>
@@ -330,7 +361,7 @@
           <li>Xu hướng nhiều khung và bảng Nhận định</li>
           <li>Vùng RT, đường giá KTR, OP, Pivot</li>
           <li>Chỉ báo lực mua, lực bán</li>
-          <li>Thông báo lệnh RT M30 về điện thoại</li>
+          <li>Hộp kèo và thông báo lệnh về điện thoại</li>
           <li>Trọn bộ 43 bài học có video và giọng đọc</li>
         </ul>
         <div class="vip-actions">
@@ -401,7 +432,7 @@
     <script src="./rt-zones.js?v=20261228-near"></script>
     <script src="./trend-structure.js?v=20261228-flip2"></script>
     <script src="./smc-layer.js?v=20261222-smc1"></script>
-    <script src="./app.js?v=20261228-ui3"></script>
+    <script src="./app.js?v=20261228-chat2"></script>
     <section id="learnPanel" class="learn-panel" hidden aria-label="Khóa học">
       <header class="learn-top">
         <button type="button" class="learn-icon" data-learn="back" aria-label="Danh sách bài" hidden>&#8592;</button>
@@ -412,7 +443,8 @@
       <div class="learn-body"></div>
     </section>
     <script src="./price-alerts.js?v=20261228-rtpush"></script>
+    <script src="./signal-box.js?v=20261228-chat2"></script>
     <script src="./learn.js?v=20261222-free1"></script>
-    <script src="./mobile-layout.js?v=20261228-ui3"></script>
+    <script src="./mobile-layout.js?v=20261228-chat2"></script>
   </body>
 </html>

@@ -17,6 +17,14 @@ Khi giá XAUUSD quay lại chạm ô RT SELL / RT BUY còn hiệu lực của kh
 
 Kèo theo mũi tên BUY/SELL không gửi về điện thoại nữa, chỉ còn gửi Telegram.
 
+## Hộp kèo
+
+Nút **Hộp kèo** (chỉ VIP) mở khung chat có mọi lệnh RT M30 và tin admin nhắn. Admin nhắn chữ, gắn ảnh, sửa và xóa được; để biểu tượng chuông trong ô nhập sáng vàng thì mọi thành viên VIP đã bật 🔔 được báo. Sửa tin không báo lại. Ai cũng thả cảm xúc được. Bấm vào thông báo là mở Hộp kèo.
+
+Admin bấm nút ba chấm rồi gạt **Mở chat cho thành viên** để thành viên VIP nhắn được (mặc định tắt). Tin của thành viên không báo về điện thoại; mỗi người gửi tối đa 8 tin một phút.
+
+Hiện 100 kèo và 100 tin thành viên mới nhất. Dữ liệu nằm trong Firestore: `craziiSignalFeed`, `craziiMemberChat` và ảnh ở `craziiSignalFeedImages`, `craziiMemberChatImages`.
+
 ## Bật trên điện thoại
 
 1. Đăng nhập CRAZII trên điện thoại.

@@ -1,6 +1,6 @@
 // Minimal Firestore stand-in for running the server on a dev machine without
 // Firebase credentials. It implements only the calls server.js makes
-// (collection/doc/where/get/set/update/delete, runTransaction, batch) and
+// (collection/doc/where/orderBy/limit/get/set/update/delete, runTransaction, batch) and
 // keeps the data in a local JSON file. Never used in production.
 const fs = require('fs');
 
@@ -84,14 +84,26 @@ function createLocalFirestore(filePath) {
     };
   }
 
-  function query(collectionName, filters) {
+  function query(collectionName, filters, order = null, max = Infinity) {
     return {
       where(field, op, value) {
-        return query(collectionName, [...filters, { field, op, value }]);
+        return query(collectionName, [...filters, { field, op, value }], order, max);
+      },
+      orderBy(field, direction = 'asc') {
+        return query(collectionName, filters, { field, sign: direction === 'desc' ? -1 : 1 }, max);
+      },
+      limit(count) {
+        return query(collectionName, filters, order, count);
       },
       async get() {
         const docs = Object.keys(store[collectionName] || {})
           .filter((id) => matches(store[collectionName][id], filters))
+          .sort((a, b) => {
+            if (!order) return 0;
+            const [left, right] = [store[collectionName][a][order.field], store[collectionName][b][order.field]];
+            return left === right ? 0 : (left > right ? 1 : -1) * order.sign;
+          })
+          .slice(0, max)
           .map((id) => snapshotOf(collectionName, id));
         return { docs, empty: docs.length === 0, size: docs.length };
       },

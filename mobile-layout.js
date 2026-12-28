@@ -16,6 +16,10 @@
       pick: () => [document.querySelector('.account-actions')],
     },
     {
+      title: 'Kèo',
+      pick: () => [document.querySelector('#signalBoxButton'), document.querySelector('#pushNotificationButton')],
+    },
+    {
       title: 'Khóa học',
       pick: () => [document.querySelector('#learnButton')],
     },
@@ -31,7 +35,6 @@
       pick: () => [
         ...[...actions.querySelectorAll('.icon-button[data-action]')],
         document.querySelector('#reloadButton'),
-        document.querySelector('#pushNotificationButton'),
         document.querySelector('#priceAlertButton'),
         document.querySelector('#advancedControlsButton'),
       ],
@@ -117,7 +120,7 @@
   // Settings panels (⚙ of Xu hướng / RT, the advanced panel) open on top of
   // the chart; close the sheet so they are not hidden behind it.
   body.addEventListener('click', (event) => {
-    if (event.target.closest('.rt-gear, #advancedControlsButton, #priceAlertButton, #logoutButton, #adminButton, [data-action]')) close();
+    if (event.target.closest('.rt-gear, #advancedControlsButton, #priceAlertButton, #signalBoxButton, #logoutButton, #adminButton, [data-action]')) close();
   });
 
   function apply() {

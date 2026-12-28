@@ -12,6 +12,8 @@ const {
 const { lessonsFor, canHearAudio } = require('./learn-access');
 const symbolCatalog = require('./symbol-catalog');
 const { clientScript } = require('./client-code');
+const { addSession, revokeSession, revokeUserSessions } = require('./auth-sessions');
+const { cleanPost, createFeed, createRateLimit, viewPost } = require('./signal-feed');
 
 const root = __dirname;
 const port = Number(process.env.PORT || 8097);
@@ -78,6 +80,8 @@ const blockedFileNames = new Set([
   'learn-access.js',
   'rt-alerts.js',
   'client-code.js',
+  'signal-feed.js',
+  'auth-sessions.js',
   'package.json',
   'package-lock.json',
   '.env',
@@ -243,6 +247,8 @@ function runtimeDoc(name) {
 function readJsonBody(req, maxBytes = 20000) {
   return new Promise((resolve, reject) => {
     let body = '';
+    // Decode across chunks: a Vietnamese letter can be split between two.
+    req.setEncoding('utf8');
     req.on('data', (chunk) => {
       body += chunk;
       if (body.length > maxBytes) {
@@ -770,12 +776,6 @@ function payloadDeviceId(payload, req) {
   return String(payload?.deviceId || req.headers['x-device-id'] || requestQueryValue(req, 'deviceId') || deviceFingerprint(req) || '').trim();
 }
 
-function revokeSession(session, reason) {
-  if (!session || session.revokedAt) return;
-  session.revokedAt = nowIso();
-  session.revokedReason = reason;
-}
-
 async function resolveSession(store, payload = {}, req = null) {
   const sessionId = String(payload.sessionId || '').trim();
   if (!sessionId) throw sessionError(401, 'Vui lòng đăng nhập lại.', 'missing_session');
@@ -818,12 +818,6 @@ async function resolveSession(store, payload = {}, req = null) {
     throw sessionError(401, 'Thiết bị không khớp với phiên đăng nhập.', 'device_mismatch');
   }
 
-  if (user.activeSessionId && user.activeSessionId !== session.id) {
-    revokeSession(session, 'another_device_login');
-    await saveAuthStore(store);
-    throw sessionError(409, 'Tài khoản này đang đăng nhập trên thiết bị khác.', 'another_device_login');
-  }
-
   // Sliding expiry: a session in use is extended, so a daily user is not
   // logged out 14 days after their last login. Saved at most ~once a week.
   if (new Date(session.expiresAt).getTime() - Date.now() < sessionTtlMs / 2) {
@@ -832,6 +826,7 @@ async function resolveSession(store, payload = {}, req = null) {
   }
 
   session.lastSeenAt = nowIso();
+  // The device seen last, shown in the admin list.
   user.activeSessionId = session.id;
   user.activeDeviceId = session.deviceId || currentDeviceId;
   user.activeDeviceName = session.deviceName || String(req?.headers['x-device-name'] || '').slice(0, 80);
@@ -880,12 +875,9 @@ async function handleAuthLogin(req, res) {
   }
 }
 
-// One active session per user: a new login revokes the previous one.
+// A new login leaves the account's other devices signed in.
 async function startUserSession(store, user, payload, req) {
     const now = nowIso();
-    const oldActive = store.sessions.find((item) => item.id === user.activeSessionId);
-    revokeSession(oldActive, 'another_device_login');
-
     const session = {
       id: createId('sess'),
       userId: user.id,
@@ -900,8 +892,7 @@ async function startUserSession(store, user, payload, req) {
       revokedReason: '',
     };
 
-    store.sessions.push(session);
-    store.sessions = store.sessions.slice(-300);
+    addSession(store, session);
     user.activeSessionId = session.id;
     user.activeDeviceId = session.deviceId;
     user.activeDeviceName = session.deviceName;
@@ -1154,12 +1145,7 @@ async function handleAuthAdmin(req, res, url) {
         sendJson(res, 404, { ok: false, error: 'Không tìm thấy tài khoản.' });
         return;
       }
-      const active = store.sessions.find((item) => item.id === user.activeSessionId);
-      if (active && !active.revokedAt) {
-        active.revokedAt = nowIso();
-        active.revokedReason = 'admin_kick';
-      }
-      user.activeSessionId = '';
+      revokeUserSessions(store, user, 'admin_kick');
       await saveAuthStore(store);
       sendJson(res, 200, { ok: true });
       return;
@@ -1176,8 +1162,7 @@ async function handleAuthAdmin(req, res, url) {
       user.approvedAt = approve ? nowIso() : '';
       user.approvedBy = approve ? admin.user.username : '';
       if (!approve) {
-        revokeSession(store.sessions.find((item) => item.id === user.activeSessionId), 'disabled');
-        user.activeSessionId = '';
+        revokeUserSessions(store, user, 'disabled');
       }
       await saveAuthStore(store);
       sendJson(res, 200, { ok: true });
@@ -1242,12 +1227,7 @@ async function handleAuthAdmin(req, res, url) {
       }
       user.enabled = payload.enabled !== false;
       if (!user.enabled) {
-        const active = store.sessions.find((item) => item.id === user.activeSessionId);
-        if (active && !active.revokedAt) {
-          active.revokedAt = nowIso();
-          active.revokedReason = 'disabled';
-        }
-        user.activeSessionId = '';
+        revokeUserSessions(store, user, 'disabled');
       }
       await saveAuthStore(store);
       sendJson(res, 200, { ok: true });
@@ -2419,6 +2399,136 @@ async function handleSignalAlertPrefs(req, res) {
   }
 }
 
+// --- Signal box ("Hộp kèo") ------------------------------------------------------
+// A chat VIP members read. Admins write in it, and members too when an admin
+// opened the chat. An admin message can notify every member who switched 🔔 on;
+// tapping the notification opens the box.
+const SIGNAL_BOX_URL = '/?keo=1';
+const signalFeed = createFeed({
+  requireDb: requireFirestore,
+  postsName: process.env.FIRESTORE_SIGNAL_FEED_COLLECTION || 'craziiSignalFeed',
+  imagesName: process.env.FIRESTORE_SIGNAL_FEED_IMAGES_COLLECTION || 'craziiSignalFeedImages',
+});
+// Members' messages are kept apart, so a busy chat never pushes the orders out.
+const memberChat = createFeed({
+  requireDb: requireFirestore,
+  postsName: process.env.FIRESTORE_MEMBER_CHAT_COLLECTION || 'craziiMemberChat',
+  imagesName: process.env.FIRESTORE_MEMBER_CHAT_IMAGES_COLLECTION || 'craziiMemberChatImages',
+});
+const limitMemberChat = createRateLimit(8, 60 * 1000);
+let signalBoxSettings = null;
+
+async function loadSignalBoxSettings() {
+  if (!signalBoxSettings) {
+    const document = await runtimeDoc('signalBox').get();
+    signalBoxSettings = { membersCanChat: document.exists && document.data().membersCanChat === true };
+  }
+  return signalBoxSettings;
+}
+
+async function notifyFeedPost(post) {
+  const recipients = (await signalAlertRecipients(requireFirestore())).filter((userId) => userId !== post.authorId);
+  const notification = {
+    title: '💬 Kèo mới từ admin',
+    body: post.text ? post.text.slice(0, 300) : '🖼 Có ảnh kèo mới, bấm để xem.',
+    url: SIGNAL_BOX_URL,
+    requireInteraction: true,
+  };
+  const results = await Promise.all(recipients.map((userId) => (
+    sendWebPushToUser(userId, notification, `feed:${post.id}`).catch((error) => {
+      console.warn(`Box push failed for ${userId}: ${error.message}`);
+      return 0;
+    })
+  )));
+  return { members: recipients.length, devices: results.reduce((sum, count) => sum + count, 0) };
+}
+
+async function runSignalFeedAction(action, payload, user) {
+  const isAdmin = user.role === 'admin';
+  const settings = await loadSignalBoxSettings();
+  const canPost = isAdmin || settings.membersCanChat;
+
+  if (action === 'list') {
+    const posts = [...await signalFeed.list(), ...await memberChat.list()]
+      .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
+      .map((post) => viewPost(post, user.id));
+    return { posts, canPost, isAdmin, membersCanChat: settings.membersCanChat };
+  }
+
+  if (action === 'open-chat') {
+    if (!isAdmin) throw sessionError(403, 'Chỉ admin mới bật hoặc tắt chat được.');
+    const membersCanChat = payload.open === true;
+    await runtimeDoc('signalBox').set({ membersCanChat, updatedAt: nowIso() }, { merge: true });
+    signalBoxSettings = { membersCanChat };
+    return { membersCanChat };
+  }
+
+  if (action === 'post') {
+    if (!canPost) throw sessionError(403, 'Admin đang tắt chat của thành viên.');
+    const { text, image } = cleanPost(payload);
+    if (!isAdmin) {
+      limitMemberChat(user.id);
+      // Never show an e-mail address to the other members.
+      const author = String(user.displayName || '').split('@')[0].trim().slice(0, 40) || 'Thành viên';
+      const post = await memberChat.add({ id: createId('msg'), kind: 'member', text, author, authorId: user.id }, image);
+      return { post: viewPost(post, user.id), sent: null };
+    }
+    const post = await signalFeed.add({ id: createId('post'), kind: 'admin', text, author: 'Admin', authorId: user.id }, image);
+    // The message is saved: a push problem is reported, not treated as a failure.
+    let sent = null;
+    if (payload.notify !== false) {
+      sent = await notifyFeedPost(post).catch((error) => {
+        console.warn(`Box notification failed: ${error.message}`);
+        return { members: 0, devices: 0, failed: true };
+      });
+    }
+    return { post: viewPost(post, user.id), sent };
+  }
+
+  const id = String(payload.id || '');
+  if (!/^[\w-]{1,120}$/.test(id)) throw sessionError(400, 'Không tìm thấy tin này.');
+  const feed = id.startsWith('msg_') ? memberChat : signalFeed;
+  if (action === 'image') {
+    const image = await feed.image(id);
+    if (!image) throw sessionError(404, 'Không tìm thấy ảnh.');
+    return { image };
+  }
+  if (action === 'react') {
+    return { post: viewPost(await feed.react(id, user.id, String(payload.emoji || '')), user.id) };
+  }
+  if (action === 'edit' || action === 'delete') {
+    const post = await feed.find(id);
+    const own = post.authorId === user.id;
+    if (action === 'edit') {
+      // Admins edit any admin message; nobody rewrites what a member said.
+      const allowed = post.kind === 'admin' ? isAdmin : post.kind === 'member' && own && canPost;
+      if (!allowed) throw sessionError(403, 'Bạn không sửa được tin này.');
+      return { post: viewPost(await feed.edit(id, payload), user.id) };
+    }
+    if (!isAdmin && !own) throw sessionError(403, 'Bạn không xóa được tin này.');
+    await feed.remove(id);
+    return {};
+  }
+  throw sessionError(404, 'Không tìm thấy.');
+}
+
+async function handleSignalFeedApi(req, res, url) {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { ok: false, error: 'Method not allowed' });
+    return;
+  }
+  if (rejectCrossOrigin(req, res)) return;
+  try {
+    const payload = await readJsonBody(req, 1000000);
+    const auth = await resolveSession(await loadAuthStore(), payload, req);
+    if (!hasVip(auth.user)) throw vipRequiredError();
+    const result = await runSignalFeedAction(url.pathname.slice('/api/feed/'.length), payload, auth.user);
+    sendJson(res, 200, { ok: true, ...result });
+  } catch (error) {
+    sendJson(res, error.status || 400, { ok: false, error: error.message || 'Không xử lý được.', reason: error.reason });
+  }
+}
+
 // --- RT orders (phone notifications) --------------------------------------------
 // When price comes back to a valid M30 RT zone of XAUUSD, every VIP member who
 // switched 🔔 on gets the order (Entry, SL, TP1-3), even with the site closed.
@@ -2441,7 +2551,11 @@ async function sendRtOrder(zone, price) {
   }
   const db = getFirestore();
   if (!db) return;
-  const notification = { ...rtOrderMessage(order, RT_ALERT_SYMBOL), url: '/', requireInteraction: true };
+  const message = rtOrderMessage(order, RT_ALERT_SYMBOL);
+  // Kept in the signal box too; a failure there must not stop the notification.
+  await signalFeed.add({ id: `rt-${zone.id.replace(/:/g, '-')}`, kind: 'rt', title: message.title, text: message.body, order })
+    .catch((error) => console.warn(`RT order not saved in the box: ${error.message}`));
+  const notification = { ...message, url: SIGNAL_BOX_URL, requireInteraction: true };
   const recipients = await signalAlertRecipients(db);
   const results = await Promise.all(recipients.map((userId) => (
     sendWebPushToUser(userId, notification, `rt:${RT_ALERT_SYMBOL}:${zone.id}`).catch((error) => {
@@ -3116,6 +3230,11 @@ async function handleRequest(req, res) {
 
   if (url.pathname.startsWith('/api/alerts/')) {
     handlePriceAlertsApi(req, res, url);
+    return;
+  }
+
+  if (url.pathname.startsWith('/api/feed/')) {
+    handleSignalFeedApi(req, res, url);
     return;
   }
 
