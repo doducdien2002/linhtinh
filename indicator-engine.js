@@ -1671,10 +1671,9 @@ function computeIndicators(candles, levels, options = {}) {
     candles,
   );
 
-  // New RT candles, price leaving a zone and the trend structure are decided on
-  // closed candles only: the forming candle can still change. Like Nosd, the
-  // forming candle's wick may already finish a zone (a wick only grows, so a
-  // zone it finished never comes back: no flicker).
+  // New RT candles and the trend structure are decided on closed candles only:
+  // the forming candle can still change. Like Nosd, the forming candle may
+  // already show a zone it is wholly outside of, and its wick may finish one.
   const closedCandles = withoutFormingCandle(candles, options.interval);
   const rtZones = options.rt && options.rt.enabled === false
     ? []
@@ -1694,7 +1693,7 @@ function computeIndicators(candles, levels, options = {}) {
 const RT_DEFAULTS = {
   enabled: true,
   // Like Nosd: when a zone is confirmed, a still-valid zone of the OTHER side
-  // that it overlaps (any amount) is finished. Checked against Nosd's replay:
+  // that it overlaps (any amount) is hidden. Checked against Nosd's replay:
   // XAUUSD 17/12, SELL 11:35 disappears the bar BUY 12:00 is confirmed.
   oppositeDrop: 'any', // off | any | percent (uses overlapPercent)
   side: 'both', // both | sell | buy
@@ -1705,7 +1704,7 @@ const RT_DEFAULTS = {
   overlapKeepNewest: true,
   overlapPercent: 50,
   insideDropsOld: true,
-  maxActivePerSide: 1, // like Nosd: draw only the newest still-valid zone per side
+  maxActivePerSide: 1, // like Nosd: draw only the valid zone nearest to price on each side
   minOpposite: 1,
   requireExtreme: false,
   emaFilter: false,
@@ -1778,33 +1777,25 @@ function computeRtZones(candles, rawOptions) {
     return (height > 0 && (covered / height) * 100 >= opts.overlapPercent) || (opts.insideDropsOld && inside);
   };
 
+  // Like Nosd: a zone overlapped by a later RT candle's zone (same side, or the
+  // other side) is only hidden. If price breaks the newer one first, the older
+  // one is drawn again. Checked on Nosd's replay: XAUUSD M30 28/12 08:00 SELL
+  // 3632-3644 comes back; H1 22/12 21:00 BUY 3558-3594 comes back.
+  const hiddenByNewer = (zone) => shown.some((other) => {
+    if (other.status !== 'active' || other.index <= zone.index) return false;
+    if (other.side === zone.side) return opts.overlapKeepNewest && replaces(other, zone);
+    if (opts.oppositeDrop === 'off') return false;
+    if (Math.min(other.top, zone.top) <= Math.max(other.bottom, zone.bottom)) return false;
+    return opts.oppositeDrop === 'any' || replaces(other, zone);
+  });
+
+  const expireZone = (zone, index) => {
+    zone.endedHidden = hiddenByNewer(zone);
+    zone.status = 'expired';
+    zone.endIndex = index;
+  };
+
   const showZone = (zone, index) => {
-    if (opts.overlapKeepNewest) {
-      // "Newest" means the later RT candle, not the zone that happened to be
-      // confirmed later: an older zone confirmed on the same bar as (or after)
-      // a newer overlapping one must not wipe the newer one out.
-      const newerCover = shown.some((other) => other.side === zone.side && other.status === 'active'
-        && other.index > zone.index && replaces(other, zone));
-      if (newerCover) {
-        zone.dropped = true;
-        return;
-      }
-      for (let k = shown.length - 1; k >= 0; k -= 1) {
-        const old = shown[k];
-        if (old.side !== zone.side || old.status !== 'active' || old.index > zone.index) continue;
-        if (replaces(zone, old)) shown.splice(k, 1);
-      }
-    }
-    if (opts.oppositeDrop !== 'off') {
-      for (const old of shown) {
-        if (old.side === zone.side || old.status !== 'active' || old.index > zone.index) continue;
-        const overlap = Math.min(old.top, zone.top) - Math.max(old.bottom, zone.bottom);
-        if (overlap <= 0) continue;
-        if (opts.oppositeDrop === 'percent' && !replaces(zone, old)) continue;
-        old.status = 'expired';
-        old.endIndex = index ?? zone.index;
-      }
-    }
     zone.shown = true;
     zone.leftIndex = index;
     shown.push(zone);
@@ -1827,15 +1818,13 @@ function computeRtZones(candles, rawOptions) {
         : (opts.discardMode === 'wick' ? candle.high : candle.close) > zone.top);
       if (brokeFarSide) {
         pending.splice(k, 1);
-        if (zone.shown) {
-          zone.status = 'expired';
-          zone.endIndex = i;
-        }
+        if (zone.shown) expireZone(zone, i);
         continue;
       }
-      // Price leaving a zone is only judged on closed candles (Nosd too).
-      const left = !forming && (opts.leaveMode === 'confirm'
-        ? (isBuy ? candle.close > zone.top : candle.close < zone.bottom)
+      // Like Nosd: a forming candle that is wholly outside already shows the
+      // zone; it goes away again if that candle comes back before it closes.
+      const left = (opts.leaveMode === 'confirm'
+        ? !forming && (isBuy ? candle.close > zone.top : candle.close < zone.bottom)
         : (isBuy ? candle.low > zone.top : candle.high < zone.bottom));
       if (left) {
         pending.splice(k, 1);
@@ -1855,8 +1844,7 @@ function computeRtZones(candles, rawOptions) {
       const wickedThrough = opts.wickThrough && (isBuy ? candle.low < zone.bottom : candle.high > zone.top);
       const touched = opts.expireMode === 'touch' && (isBuy ? candle.low <= zone.top : candle.high >= zone.bottom);
       if (closedThrough || wickedThrough || touched) {
-        zone.status = 'expired';
-        zone.endIndex = i;
+        expireZone(zone, i);
       } else if (zone.retestIndex === undefined && (isBuy ? candle.low <= zone.top : candle.high >= zone.bottom)) {
         zone.retestIndex = i;
       }
@@ -1898,21 +1886,24 @@ function computeRtZones(candles, rawOptions) {
     if (!opts.showOnlyAfterLeave) showZone(zone, undefined);
   }
 
-  // Like Nosd: of the zones still valid, only the newest per side are drawn
-  // (an older one comes back if the newer one gets broken).
-  const newestLive = new Set();
+  // Like Nosd: of the zones still valid, each side draws the one whose entry
+  // edge (SELL: bottom, BUY: top) is nearest to the last price; a tie goes to
+  // the newer zone. Checked on 46 bars of Nosd's replay (M15, M30, H1).
+  const lastClose = candles[candles.length - 1].close;
+  const edgeDistance = (zone) => Math.abs(lastClose - (zone.side === 'sell' ? zone.bottom : zone.top));
+  const drawnLive = new Set();
   for (const side of ['buy', 'sell']) {
     shown
-      .filter((zone) => zone.side === side && zone.status === 'active')
-      .sort((a, b) => a.index - b.index)
-      .slice(-opts.maxActivePerSide)
-      .forEach((zone) => newestLive.add(zone));
+      .filter((zone) => zone.side === side && zone.status === 'active' && !hiddenByNewer(zone))
+      .sort((a, b) => edgeDistance(a) - edgeDistance(b) || b.index - a.index)
+      .slice(0, opts.maxActivePerSide)
+      .forEach((zone) => drawnLive.add(zone));
   }
 
   const result = shown
     .slice()
     .sort((a, b) => a.index - b.index)
-    .filter((zone) => (zone.status === 'active' ? newestLive.has(zone) : opts.keepExpired))
+    .filter((zone) => (zone.status === 'active' ? drawnLive.has(zone) : opts.keepExpired && !zone.endedHidden))
     .slice(-opts.maxZones)
     .map((zone) => ({
       side: zone.side,
@@ -1930,7 +1921,9 @@ function computeRtZones(candles, rawOptions) {
 // ---- Trend: H4 · H1 · M15 + the chart's timeframe ---------------------------
 // Direction comes from market structure (breaks of confirmed swing highs /
 // lows), cross-checked with EMA 34/89; ADX says whether the move is strong.
-const TREND_TF_SECONDS = { '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400, '1d': 86400 };
+const TREND_TF_SECONDS = {
+  '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400, '8h': 28800, '12h': 43200, '1d': 86400, '1w': 604800, '1mo': 2592000,
+};
 const TREND_FRAMES = ['4h', '1h', '15m'];
 const TREND_DEFAULTS = {
   enabled: true,
@@ -2187,11 +2180,19 @@ function computeTrendStructure(candles, interval = '5m', rawOptions, providedFra
       }
     : null;
 
-  // Reversal levels, frames sharing a price grouped together.
   const order = [...new Set([...TREND_FRAMES, tf])].filter((n) => byTf[n]);
+  // Reversal levels of H4, H1, M15 and the chart's own frame, frames sharing a
+  // price grouped together. Like Nosd, a big chart also shows the levels of the
+  // smaller frames; those need the real candles the client sends.
+  const levelFrames = { ...byTf };
+  for (const name of TREND_FRAMES) {
+    if (levelFrames[name] || !Array.isArray(given[name]) || given[name].length < opts.pivotLength * 2 + 2) continue;
+    levelFrames[name] = analyseFrame(name, withoutFormingCandle(given[name], name), opts);
+  }
+  const levelOrder = Object.keys(levelFrames).sort((a, b) => TREND_TF_SECONDS[b] - TREND_TF_SECONDS[a]);
   const groups = [];
-  for (const name of order) {
-    const flip = byTf[name].flip;
+  for (const name of levelOrder) {
+    const flip = levelFrames[name].flip;
     if (!flip) continue;
     const same = groups.find((g) => g.side === flip.side && Math.abs(g.price - flip.price) < 1e-6);
     // `time`: the swing the level comes from, taken from the smallest frame in the group.

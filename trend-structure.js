@@ -25,7 +25,7 @@
     colorSide: '#868ea0',
   };
   const SERVER_KEYS = ['enabled', 'pivotLength', 'adxLength', 'adxWeak'];
-  const TF_NAMES = { '1m': 'M1', '5m': 'M5', '15m': 'M15', '30m': 'M30', '1h': 'H1', '4h': 'H4', '1d': 'D1' };
+  const TF_NAMES = { '1m': 'M1', '5m': 'M5', '15m': 'M15', '30m': 'M30', '1h': 'H1', '4h': 'H4', '8h': 'H8', '12h': 'H12', '1d': 'D1', '1w': 'W1', '1mo': 'MN' };
   const tfName = (tf) => TF_NAMES[tf] || tf;
 
   function load() {
@@ -239,7 +239,12 @@
         if (list[mid].time <= time) lo = mid;
         else hi = mid;
       }
-      return chart.timeScale().logicalToCoordinate(lo + (time - list[lo].time) / (list[hi].time - list[lo].time));
+      // The scale only answers whole bars, so place the time between two bars here
+      // (a level of a smaller frame can start inside a bar of this chart).
+      const from = chart.timeScale().logicalToCoordinate(lo);
+      const to = chart.timeScale().logicalToCoordinate(hi);
+      if (from === null || to === null) return from ?? to;
+      return from + ((to - from) * (time - list[lo].time)) / (list[hi].time - list[lo].time);
     }
 
     function roundRect(ctx, x, y, w, h, r) {
@@ -276,27 +281,35 @@
       return { l: t.left - c.left, r: t.right - c.left, t: t.top - c.top, b: t.bottom - c.top };
     }
 
-    const FRAME_ORDER = ['4h', '1h', '15m', '30m', '5m', '1m'];
-
+    // "H1·M30 đảo chiều 3567.7": frames come from the server, biggest first.
+    // Gold-like prices get one decimal, small prices keep the chart's own.
     function levelText(group) {
-      const names = group.tfs.slice().sort((a, b) => FRAME_ORDER.indexOf(a) - FRAME_ORDER.indexOf(b));
-      return `${names.map(tfName).join(' · ')} đảo chiều nếu đóng ${group.side === 'below' ? 'dưới' : 'trên'} ${price(group.price, formatPrice)}`;
+      const value = Math.abs(group.price) >= 100 ? Number(group.price).toFixed(1) : price(group.price, formatPrice);
+      return `${group.tfs.map(tfName).join('·')} đảo chiều ${value}`;
+    }
+
+    // The bigger the frame, the longer and thicker the dashes (like Nosd).
+    function levelStroke(group) {
+      if (group.tfs.includes('4h')) return { width: 2, dash: [9, 4] };
+      if (group.tfs.includes('1h')) return { width: 1.75, dash: [6, 4] };
+      return { width: 1.5, dash: [3, 3] };
     }
 
     // One reversal level: a dashed line from the swing it comes from to the
-    // right edge, tagged at the right ("M15 · M5 đảo chiều nếu đóng dưới …").
-    // Returns false when the level is off screen so the caller can list it.
-    function drawLevel(ctx, mediaSize, group) {
+    // right edge. The tag sits at the right, above a red level (price has to
+    // close over it) and under a green one (price has to close below it).
+    function drawLevel(ctx, mediaSize, group, tags) {
       const y = series.priceToCoordinate(group.price);
-      if (y === null || y < 8 || y > mediaSize.height - 8) return false;
+      if (y === null || y < 2 || y > mediaSize.height - 2) return;
       const below = group.side === 'below';
       const c = below ? settings.colorUp : settings.colorDown;
       const startX = group.time != null ? timeToX(group.time) : null;
       const x0 = startX === null ? 0 : Math.min(Math.max(0, startX), mediaSize.width);
       const lineY = Math.round(y) + 0.5;
+      const stroke = levelStroke(group);
       ctx.strokeStyle = c;
-      ctx.lineWidth = 1;
-      ctx.setLineDash([4, 3]);
+      ctx.lineWidth = stroke.width;
+      ctx.setLineDash(stroke.dash);
       ctx.beginPath();
       ctx.moveTo(x0, lineY);
       ctx.lineTo(mediaSize.width, lineY);
@@ -305,53 +318,37 @@
 
       const text = levelText(group);
       ctx.font = '600 11px Inter, Arial, sans-serif';
-      const w = ctx.measureText(text).width + 10;
+      const w = ctx.measureText(text).width + 8;
+      const h = 15;
+      let top = below ? lineY + 3 : lineY - 3 - h;
+      top = Math.min(Math.max(1, top), mediaSize.height - h - 1);
       const box = tableBox();
-      const right = box && box.r > mediaSize.width * 0.5 && y > box.t - 12 && y < box.b + 12 ? box.l - 6 : mediaSize.width - 6;
-      const left = right - w;
-      ctx.fillStyle = below ? 'rgba(8, 153, 129, 0.22)' : 'rgba(242, 54, 69, 0.22)';
-      roundRect(ctx, left, lineY - 8, w, 16, 3);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(19, 23, 34, 0.55)';
-      roundRect(ctx, left, lineY - 8, w, 16, 3);
+      const besideTable = box && box.r > mediaSize.width * 0.5 && top + h > box.t - 2 && top < box.b + 2;
+      const left = (besideTable ? box.l - 6 : mediaSize.width - 3) - w;
+      // Levels close to each other: move the tag further out, away from its line.
+      const step = below ? h + 2 : -(h + 2);
+      const hits = () => tags.some((t) => left < t.r && left + w > t.l && top < t.b && top + h > t.t);
+      for (let n = 0; n < 4 && hits() && top + step > 0 && top + step + h < mediaSize.height; n += 1) top += step;
+      tags.push({ l: left, r: left + w, t: top, b: top + h });
+      ctx.fillStyle = 'rgba(19, 23, 34, 0.88)';
+      roundRect(ctx, left, top, w, h, 3);
       ctx.fill();
       ctx.strokeStyle = c;
       ctx.lineWidth = 1;
-      roundRect(ctx, left, lineY - 8, w, 16, 3);
       ctx.stroke();
       ctx.fillStyle = below ? '#7ee2cf' : '#ff9aa2';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(text, left + 5, lineY + 0.5);
-      return true;
-    }
-
-    // Levels that are off screen: a short list at the bottom centre, ▼ for a
-    // level below the chart, ▲ above (like Nosd).
-    function drawOffscreenList(ctx, mediaSize, groups) {
-      if (!groups.length) return;
-      ctx.font = '600 10px Inter, Arial, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const lineHeight = 13;
-      const top = mediaSize.height - 14 - (groups.length - 1) * lineHeight;
-      groups.forEach((group, i) => {
-        const y = series.priceToCoordinate(group.price);
-        const above = y === null ? group.side === 'above' : y < 8;
-        ctx.fillStyle = group.side === 'below' ? settings.colorUp : settings.colorDown;
-        ctx.fillText(`${above ? '▲' : '▼'} ${levelText(group)}`, mediaSize.width / 2, top + i * lineHeight);
-      });
+      ctx.fillText(text, left + 4, top + h / 2 + 0.5);
     }
 
     function drawFlips(ctx, mediaSize, groups) {
-      const smallest = (group) => Math.min(...group.tfs.map((tf) => FRAME_ORDER.length - FRAME_ORDER.indexOf(tf)));
-      const offscreen = [];
-      for (const group of groups) {
-        if (!group || !Number.isFinite(group.price)) continue;
-        if (!drawLevel(ctx, mediaSize, group)) offscreen.push(group);
-      }
-      offscreen.sort((a, b) => smallest(a) - smallest(b));
-      drawOffscreenList(ctx, mediaSize, offscreen);
+      const tags = [];
+      // Tags nearest to price first, so the ones further away move outwards.
+      const list = groups.filter((group) => group && Number.isFinite(group.price));
+      const above = list.filter((group) => group.side === 'above').sort((a, b) => a.price - b.price);
+      const below = list.filter((group) => group.side !== 'above').sort((a, b) => b.price - a.price);
+      for (const group of [...above, ...below]) drawLevel(ctx, mediaSize, group, tags);
     }
 
     function drawBreak(ctx, mediaSize) {

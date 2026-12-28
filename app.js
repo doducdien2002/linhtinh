@@ -3837,7 +3837,9 @@ function applyBuySellVisibility(visible) {
   buySellToggleButton?.classList.toggle('active', visible);
   buySellToggleButton?.setAttribute('aria-pressed', String(visible));
 }
-applyBuySellVisibility(window.localStorage.getItem('showBuySellArrows') !== '0');
+// Arrows are hidden until this device's user turns them on. Display only: the
+// signal list and Telegram work the same either way.
+applyBuySellVisibility(window.localStorage.getItem('showBuySellArrows') === '1');
 buySellToggleButton?.addEventListener('click', () => {
   const visible = !buySellToggleButton.classList.contains('active');
   window.localStorage.setItem('showBuySellArrows', visible ? '1' : '0');
