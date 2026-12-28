@@ -3,13 +3,15 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { tv } = require('tradingview-api-adapter');
-const { computeLevels, computeSessionLevels, computeIndicators } = require('./indicator-engine');
+const { computeLevels, computeSessionLevels, computeIndicators, computeRtZones } = require('./indicator-engine');
+const { RT_ALERT_FRAMES, rtOrder, rtOrderMessage, createRtWatcher } = require('./rt-alerts');
 const { createProfileService } = require('./volume-profile');
 const {
   advanceSignal, mergeSignalProgress, monitorStart, normalizeTpHits, signalResultPips, signalTargets, tradeLevels,
 } = require('./signal-outcome');
 const { lessonsFor, canHearAudio } = require('./learn-access');
 const symbolCatalog = require('./symbol-catalog');
+const { clientScript } = require('./client-code');
 
 const root = __dirname;
 const port = Number(process.env.PORT || 8097);
@@ -74,6 +76,8 @@ const blockedFileNames = new Set([
   'volume-profile.js',
   'signal-outcome.js',
   'learn-access.js',
+  'rt-alerts.js',
+  'client-code.js',
   'package.json',
   'package-lock.json',
   '.env',
@@ -1472,7 +1476,7 @@ async function sendWebPushToUser(ownerId, notification, deliveryId = '') {
     const subscription = document.data()?.subscription;
     if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) return;
     try {
-      await client.sendNotification(subscription, payload, { TTL: 60, urgency: 'high' });
+      await client.sendNotification(subscription, payload, { TTL: 600, urgency: 'high' });
       sentCount += 1;
     } catch (error) {
       // 404/410: the device unsubscribed. 401/403: the subscription was made
@@ -1576,7 +1580,7 @@ async function handlePushApi(req, res, url) {
     }
     const sent = await sendWebPushToUser(auth.user.id, {
       title: 'KIM CHỈ VÀNG · Thông báo đã bật',
-      body: 'Điện thoại này đã sẵn sàng nhận tín hiệu giao dịch.',
+      body: 'Điện thoại này đã sẵn sàng nhận lệnh RT M30 và cảnh báo giá.',
       url: '/',
     }, 'test:' + Date.now());
     if (sent < 1) {
@@ -1942,6 +1946,11 @@ async function handleIndicatorCompute(req, res) {
       smc: payload.smc && typeof payload.smc === 'object' ? payload.smc : {},
       interval,
     });
+    for (const marker of indicators.markers) {
+      if (marker.kind !== 'buy-arrow' && marker.kind !== 'sell-arrow') continue;
+      const entry = Number.isFinite(Number(marker.entry)) ? Number(marker.entry) : candles[marker.index]?.close;
+      if (Number.isFinite(entry)) marker.trade = tradeLevels(entry, marker.kind === 'buy-arrow', marker.stopMove);
+    }
     sendJson(res, 200, { ok: true, levels, indicators });
   } catch (error) {
     sendJson(res, error.status || 400, { ok: false, error: error.message || 'Indicator computation failed' });
@@ -2108,11 +2117,11 @@ function tradingViewSymbol(symbol) {
   return normalized.includes(':') ? normalized : `FX_IDC:${normalized}`;
 }
 
-// --- Signal notifications -------------------------------------------------------
+// --- BUY/SELL arrow signals (Telegram) ------------------------------------------
 // When a 5m XAUUSD candle closes with a new drawn (grade A) BUY/SELL arrow, the
-// server pushes it with Entry / SL / TP1-3 to every VIP member who switched
-// signal notifications on, even with the site closed. Levels use the same
-// rule as the chart's signal panel (tradeLevelsFromEntry in app.js).
+// server posts it to Telegram with Entry / SL / TPs. Phones get the M30 RT
+// orders instead (sendRtOrder). The chart's
+// signal panel shows the same levels (marker.trade).
 const SIGNAL_SCAN_SYMBOL = 'XAUUSD';
 const SIGNAL_SCAN_INTERVAL = '5m';
 const SIGNAL_SCAN_SECONDS = 300;
@@ -2317,8 +2326,8 @@ async function scanForNewSignal() {
   const bucket = Math.floor(nowSeconds / SIGNAL_SCAN_SECONDS);
   // Scan once per candle, a few seconds after it closed.
   if (signalScanRunning || bucket === lastSignalScanBucket || nowSeconds % SIGNAL_SCAN_SECONDS < 4) return;
-  // SIGNAL_SCAN_TEST=1 (local testing only): wait 45s after start so a test
-  // browser can subscribe, then resend the latest drawn arrow.
+  // SIGNAL_SCAN_TEST=1 (local testing only): 45s after start, handle the latest
+  // drawn arrow again.
   const testMode = process.env.SIGNAL_SCAN_TEST === '1';
   if (testMode && process.uptime() < 45) return;
   const db = getFirestore();
@@ -2374,27 +2383,7 @@ async function scanForNewSignal() {
       console.log(`Signal ${broadcastId}: not sent, price already reached ${reachedTp ? 'TP1' : 'SL'}.`);
       return;
     }
-    const notification = {
-      title: `${isBuy ? '🟢' : '🔴'} ${side} ${SIGNAL_SCAN_SYMBOL} · M5`,
-      body: [
-        `Entry: ${trade.entryText}`,
-        `SL: ${formatAlertPrice(trade.sl)}`,
-        signalTargets(trade).map((name) => `${name}: ${formatAlertPrice(trade[name.toLowerCase()])}`).join(' · '),
-      ].join('\n'),
-      url: '/',
-      requireInteraction: true,
-    };
     await broadcastRef.set({ id: broadcastId, side, entry, ...trade, time: marker.time, createdAt: nowIso() });
-    const recipients = await signalAlertRecipients(db);
-    let sent = 0;
-    for (const userId of recipients) {
-      try {
-        sent += await sendWebPushToUser(userId, notification, testMode ? '' : `signal:${broadcastId}`);
-      } catch (error) {
-        console.warn(`Signal push failed for ${userId}: ${error.message}`);
-      }
-    }
-    console.log(`Signal ${broadcastId}: pushed to ${sent} device(s) of ${recipients.length} member(s).`);
     if (!testMode || process.env.SIGNAL_SCAN_TEST_TELEGRAM === '1') {
       try {
         await postSignalToTelegram(db, marker, isBuy, entry);
@@ -2402,7 +2391,6 @@ async function scanForNewSignal() {
         console.warn(`Telegram signal failed: ${error.message}`);
       }
     }
-    if (testMode) console.log(`${notification.title}\n${notification.body}`);
   } catch (error) {
     console.warn(`Signal scan failed: ${error.message}`);
   } finally {
@@ -2428,6 +2416,57 @@ async function handleSignalAlertPrefs(req, res) {
     sendJson(res, 200, { ok: true, enabled: saved.exists && saved.data()?.enabled === true });
   } catch (error) {
     sendJson(res, error.status || 400, { ok: false, error: error.message || 'Không lưu được cài đặt thông báo.', reason: error.reason });
+  }
+}
+
+// --- RT orders (phone notifications) --------------------------------------------
+// When price comes back to a valid M30 RT zone of XAUUSD, every VIP member who
+// switched 🔔 on gets the order (Entry, SL, TP1-3), even with the site closed.
+const RT_ALERT_SYMBOL = 'XAUUSD';
+const RT_ALERT_REFRESH_MS = 60000;
+let rtRefreshRunning = false;
+const rtWatcher = createRtWatcher({
+  computeZones: computeRtZones,
+  onTouch: (zone, price) => {
+    sendRtOrder(zone, price).catch((error) => console.warn(`RT order failed: ${error.message}`));
+  },
+});
+const onRtPrice = (price) => rtWatcher.tick(price);
+
+async function sendRtOrder(zone, price) {
+  const order = rtOrder(zone, price);
+  if (!order) {
+    console.log(`RT order ${zone.id}: not sent, price ${price} is already past the zone.`);
+    return;
+  }
+  const db = getFirestore();
+  if (!db) return;
+  const notification = { ...rtOrderMessage(order, RT_ALERT_SYMBOL), url: '/', requireInteraction: true };
+  const recipients = await signalAlertRecipients(db);
+  const results = await Promise.all(recipients.map((userId) => (
+    sendWebPushToUser(userId, notification, `rt:${RT_ALERT_SYMBOL}:${zone.id}`).catch((error) => {
+      console.warn(`RT push failed for ${userId}: ${error.message}`);
+      return 0;
+    })
+  )));
+  const sent = results.reduce((sum, count) => sum + count, 0);
+  console.log(`RT order ${zone.id} at ${price}: pushed to ${sent} device(s) of ${recipients.length} member(s).`);
+}
+
+async function refreshRtZones() {
+  if (rtRefreshRunning || !getFirestore()) return;
+  rtRefreshRunning = true;
+  try {
+    getTradingViewStream(RT_ALERT_SYMBOL).watchers.add(onRtPrice);
+    await Promise.all(Object.keys(RT_ALERT_FRAMES).map(async (frame) => {
+      // 1000 candles, like the chart, so the zones are the same ones.
+      const candles = await fetchTradingViewHistory(RT_ALERT_SYMBOL, frame, 1000);
+      rtWatcher.update(frame, candles, Math.floor(Date.now() / 1000));
+    }));
+  } catch (error) {
+    console.warn(`RT zones refresh failed: ${error.message}`);
+  } finally {
+    rtRefreshRunning = false;
   }
 }
 
@@ -3010,6 +3049,14 @@ function serveFile(res, pathname) {
     return;
   }
 
+  if (extension === '.js') {
+    clientScript(root, filePath).then((code) => {
+      res.writeHead(200, securityHeaders(contentTypes['.js']));
+      res.end(code);
+    }, () => send(res, 404, 'Not found'));
+    return;
+  }
+
   fs.readFile(filePath, (error, data) => {
     if (error) {
       send(res, 404, 'Not found');
@@ -3239,6 +3286,12 @@ server.listen(port, host, () => {
   loadPriceAlerts();
   ensureWebPushKeys();
   setInterval(scanForNewSignal, 5000);
+  refreshRtZones();
+  setInterval(refreshRtZones, RT_ALERT_REFRESH_MS);
   setInterval(sendDailySummaryIfDue, 30000);
   startKeepAlive();
+  // Prepare the browser scripts now, so the first visitor does not wait.
+  for (const file of fs.readdirSync(root)) {
+    if (file.endsWith('.js') && !blockedFileNames.has(file)) clientScript(root, path.join(root, file)).catch(() => {});
+  }
 });

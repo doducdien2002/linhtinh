@@ -69,16 +69,14 @@ test('five TPs: runs on to TP5, equal fifths; a saved 3-TP signal still ends at 
   assert.equal(run({ ...buy, tp4: null }, bar(0, 99, 140)).signal.closeResult, 'TP3');
 });
 
-test('the chart and the server use the same Entry, SL and TPs', () => {
-  const app = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
-  const rule = app.match(/function tradeLevelsFromEntry[\s\S]*?\r?\n}/)[0];
-  const constants = app.match(/const TRADE_\w+ = [^;]+;/g).join('\n');
-  const chart = new Function(`${constants}\nconst formatTradePrice = String;\n${rule}\nreturn tradeLevelsFromEntry;`)();
+test('Entry, SL and TPs of an arrow come from the server only', () => {
   for (const [isBuy, stopMove] of [[true, 10], [false, 10], [true, 15], [false, 12.34], [true, undefined]]) {
-    const { entryText, ...levels } = chart(3600, isBuy, stopMove);
-    const { entryFar, ...server } = tradeLevels(3600, isBuy, stopMove);
-    assert.equal(Math.abs(server.sl - 3600).toFixed(2), (stopMove ?? 11).toFixed(2));
-    assert.deepEqual(levels, server);
-    assert.equal(entryText, `3600 - ${entryFar}`);
+    const { entryFar, ...levels } = tradeLevels(3600, isBuy, stopMove);
+    const step = isBuy ? 1 : -1;
+    assert.equal(((3600 - levels.sl) * step).toFixed(2), (stopMove ?? 11).toFixed(2));
+    assert.equal(levels.tp1, 3600 + step * 5);
+    assert.equal(entryFar, 3600 - step * 4);
   }
+  const app = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
+  assert.doesNotMatch(app, /TP_MOVES|stopMove/);
 });

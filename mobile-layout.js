@@ -12,6 +12,10 @@
 
   const sections = [
     {
+      title: 'Tài khoản',
+      pick: () => [document.querySelector('.account-actions')],
+    },
+    {
       title: 'Khóa học',
       pick: () => [document.querySelector('#learnButton')],
     },
@@ -35,10 +39,6 @@
     {
       title: 'Nguồn dữ liệu',
       pick: () => [document.querySelector('#tokenInput')],
-    },
-    {
-      title: 'Tài khoản',
-      pick: () => [document.querySelector('.account-actions')],
     },
   ];
 
@@ -117,7 +117,7 @@
   // Settings panels (⚙ of Xu hướng / RT, the advanced panel) open on top of
   // the chart; close the sheet so they are not hidden behind it.
   body.addEventListener('click', (event) => {
-    if (event.target.closest('.rt-gear, #advancedControlsButton, #priceAlertButton, [data-action]')) close();
+    if (event.target.closest('.rt-gear, #advancedControlsButton, #priceAlertButton, #logoutButton, #adminButton, [data-action]')) close();
   });
 
   function apply() {

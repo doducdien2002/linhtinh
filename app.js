@@ -145,6 +145,19 @@ function applyChartSize() {
   const height = el.chart.clientHeight;
   if (width > 0 && height > 0) {
     chart.applyOptions({ width, height });
+    // Without VIP the two indicator panes are empty: they only make room for the
+    // VIP row over them (32px each), the rest goes to the price chart.
+    const panes = isVipUser() ? [] : chart.panes?.() || [];
+    if (panes.length >= 3) {
+      panes[0].setStretchFactor(Math.max(120, height - 96));
+      panes[1].setStretchFactor(32);
+      panes[2].setStretchFactor(32);
+    }
+    // The panes get their new heights on the chart's next frame.
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+      positionVipPaneLock();
+      positionPaneTitles();
+    }));
   }
 }
 
@@ -298,8 +311,6 @@ const TELEGRAM_AUTO_INTERVAL = '5m';
 const TELEGRAM_SIGNAL_STORAGE_KEY = 'craziiTelegramOpenSignals';
 const TELEGRAM_SIGNAL_MAX_OPEN = 10;
 const TELEGRAM_TP_ORDER = ['TP1', 'TP2', 'TP3', 'TP4', 'TP5'];
-const TRADE_TP_MOVES = [5, 10, 15, 20, 30]; // same as TP_MOVES in signal-outcome.js
-const TRADE_ENTRY_RANGE_MOVE = 4;
 const PRICE_LEVEL_STORAGE_KEY = 'craziiHiddenPriceLevels';
 const PRICE_LEVEL_KEYS = [
   'price',
@@ -540,71 +551,141 @@ function decodePushApplicationKey(base64UrlKey) {
   return Uint8Array.from(raw, (character) => character.charCodeAt(0));
 }
 
-async function enableLockScreenPush() {
-  const button = el.pushNotificationButton;
-  if (!button) return;
-  if (!authState.sessionId) {
-    el.status.textContent = 'Vui lòng đăng nhập trước khi bật thông báo.';
-    return;
+// The status line is hidden on phones, so every message about switching
+// notifications on or off also shows as a small box over the chart.
+let pushNoticeTimer = null;
+let lastPushProblem = '';
+
+function showPushNotice(message, ok = false) {
+  lastPushProblem = ok ? '' : message;
+  if (el.status) el.status.textContent = message;
+  let box = document.querySelector('#pushNotice');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'pushNotice';
+    box.setAttribute('role', 'status');
+    box.addEventListener('click', () => box.classList.add('hidden'));
+    document.body.append(box);
   }
-  if (!window.isSecureContext || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-    el.status.textContent = 'Thông báo màn hình khóa cần website HTTPS và trình duyệt hỗ trợ Web Push.';
-    return;
-  }
-  const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent)
+  box.textContent = message;
+  box.className = ok ? 'push-notice ok' : 'push-notice';
+  window.clearTimeout(pushNoticeTimer);
+  pushNoticeTimer = window.setTimeout(() => box.classList.add('hidden'), ok ? 6000 : 15000);
+}
+
+// Why this device cannot get notifications right now ('' = it can).
+function pushBlocker() {
+  const agent = navigator.userAgent;
+  const isIos = /iPhone|iPad|iPod/.test(agent)
     || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  // iPhone first: Safari has no Web Push at all until the site is on the Home
+  // Screen, so the general check below would give the wrong reason.
   if (isIos && !isStandalone) {
-    el.status.textContent = 'iPhone: thêm KIM CHỈ VÀNG vào Màn hình chính, mở bằng biểu tượng rồi bật thông báo.';
-    return;
+    return 'iPhone chỉ nhận thông báo khi mở từ Màn hình chính: mở trang bằng Safari → nút Chia sẻ → Thêm vào MH chính → mở biểu tượng mới, đăng nhập rồi bật lại.';
+  }
+  if (/Zalo|FBAN|FBAV|Instagram|; wv\)/.test(agent)) {
+    return 'Bạn đang mở trang trong Zalo/Facebook nên không bật được. Hãy mở kimchivang.net bằng Chrome rồi bật lại.';
+  }
+  if (!window.isSecureContext || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    return isIos
+      ? 'iPhone cần iOS 16.4 trở lên. Vào Cài đặt → Cài đặt chung → Cập nhật phần mềm rồi bật lại.'
+      : 'Trình duyệt này không hỗ trợ thông báo. Hãy mở trang bằng Chrome rồi bật lại.';
   }
   if (Notification.permission === 'denied') {
-    el.status.textContent = 'Thông báo đã bị chặn. Hãy cho phép KIM CHỈ VÀNG trong cài đặt thông báo của điện thoại.';
-    return;
+    return isIos
+      ? 'Thông báo đang bị chặn. Vào Cài đặt iPhone → Thông báo → CRAZII → Cho phép thông báo.'
+      : 'Thông báo đang bị chặn. Trong Chrome bấm biểu tượng cạnh địa chỉ trang → Quyền → Thông báo → Cho phép.';
+  }
+  return '';
+}
+
+function samePushKey(subscription, key) {
+  const current = subscription?.options?.applicationServerKey;
+  if (!current) return true;
+  const bytes = new Uint8Array(current);
+  return bytes.length === key.length && bytes.every((byte, index) => byte === key[index]);
+}
+
+async function subscribeThisDevice(registration, key, renew = false) {
+  let subscription = await registration.pushManager.getSubscription();
+  if (subscription && (renew || !samePushKey(subscription, key))) {
+    await subscription.unsubscribe();
+    subscription = null;
+  }
+  if (!subscription) {
+    subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  }
+  await authPost('/api/push/subscribe', { sessionId: authState.sessionId, subscription: subscription.toJSON() });
+}
+
+async function enableLockScreenPush() {
+  const button = el.pushNotificationButton;
+  if (!button) return false;
+  if (!authState.sessionId) {
+    showPushNotice('Vui lòng đăng nhập trước khi bật thông báo.');
+    return false;
+  }
+  const blocker = pushBlocker();
+  if (blocker) {
+    showPushNotice(blocker);
+    return false;
   }
 
   button.disabled = true;
   const permissionPromise = Notification.requestPermission();
   try {
-    const permission = await permissionPromise;
-    if (permission !== 'granted') {
-      el.status.textContent = 'Bạn chưa cho phép KIM CHỈ VÀNG gửi thông báo.';
-      return;
+    if ((await permissionPromise) !== 'granted') {
+      showPushNotice(pushBlocker() || 'Bạn chưa bấm Cho phép nên chưa bật được thông báo. Bấm bật lại rồi chọn Cho phép.');
+      return false;
     }
-    const [config, registration] = await Promise.all([
+    const [config] = await Promise.all([
       authGet('/api/push/config'),
       navigator.serviceWorker.register('/service-worker.js'),
     ]);
     if (!config.configured || !config.publicKey) {
       throw new Error('Máy chủ chưa cấu hình khóa Web Push (VAPID).');
     }
-    let subscription = await registration.pushManager.getSubscription();
-    if (!subscription) {
-      subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: decodePushApplicationKey(config.publicKey),
-      });
+    // subscribe() fails while a first-time worker is still installing.
+    const registration = await navigator.serviceWorker.ready;
+    const key = decodePushApplicationKey(config.publicKey);
+    await subscribeThisDevice(registration, key);
+    try {
+      await authPost('/api/push/test', { sessionId: authState.sessionId });
+    } catch (error) {
+      // An old registration can be dead: make a new one and try once more.
+      await subscribeThisDevice(registration, key, true);
+      await authPost('/api/push/test', { sessionId: authState.sessionId });
     }
-    await authPost('/api/push/subscribe', {
-      sessionId: authState.sessionId,
-      subscription: subscription.toJSON(),
-    });
-    await authPost('/api/push/test', { sessionId: authState.sessionId });
-    el.status.textContent = 'Đã bật thông báo. Hãy khóa màn hình để xem thông báo thử.';
+    showPushNotice('Đã bật thông báo. Vừa gửi một thông báo thử tới máy này.', true);
     return true;
   } catch (error) {
     console.warn(error);
-    el.status.textContent = 'Không bật được thông báo: ' + error.message;
+    showPushNotice('Không bật được thông báo: ' + error.message);
     return false;
   } finally {
     button.disabled = !authState.sessionId;
   }
 }
 
+// The server forgets a device whose delivery failed. When this browser is still
+// subscribed, register it again so it does not look "on" while getting nothing.
+async function syncPushSubscription() {
+  try {
+    if (!('serviceWorker' in navigator) || window.Notification?.permission !== 'granted') return;
+    const registration = await navigator.serviceWorker.getRegistration();
+    const subscription = await registration?.pushManager?.getSubscription();
+    if (!subscription) return;
+    await authPost('/api/push/subscribe', { sessionId: authState.sessionId, subscription: subscription.toJSON() });
+  } catch (error) {
+    console.warn('Push sync failed:', error.message);
+  }
+}
+
 // --- Signal notifications (🔔) -------------------------------------------------
-// On: this device gets a phone notification (BUY/SELL, Entry, SL, TP1-3) every
-// time a new XAUUSD M5 signal is drawn, even with the site closed. The server
-// does the watching (scanForNewSignal in server.js).
+// On: this device gets the RT M30 orders (Entry, SL, TP1-3) when XAUUSD touches
+// an RT SELL / RT BUY zone, even with the site closed. The server does the
+// watching (sendRtOrder in server.js).
 let signalAlertsEnabled = false;
 
 function syncSignalAlertButton() {
@@ -613,8 +694,8 @@ function syncSignalAlertButton() {
   button.classList.toggle('is-on', signalAlertsEnabled);
   button.setAttribute('aria-pressed', signalAlertsEnabled ? 'true' : 'false');
   button.title = signalAlertsEnabled
-    ? 'Đang bật thông báo kèo về điện thoại. Bấm để tắt.'
-    : 'Bật thông báo kèo BUY/SELL (Entry, SL, TP) về điện thoại';
+    ? 'Đang bật thông báo lệnh RT M30 về điện thoại. Bấm để tắt.'
+    : 'Bật thông báo lệnh RT M30 (Entry, SL, TP1-3) về điện thoại';
 }
 
 async function loadSignalAlertPreference() {
@@ -626,6 +707,7 @@ async function loadSignalAlertPreference() {
   try {
     const data = await authPost('/api/alerts/signals', { sessionId: authState.sessionId });
     signalAlertsEnabled = data.enabled === true;
+    syncPushSubscription();
   } catch (error) {
     signalAlertsEnabled = false;
   }
@@ -640,9 +722,9 @@ async function toggleSignalAlerts() {
     try {
       await authPost('/api/alerts/signals', { sessionId: authState.sessionId, enabled: false });
       signalAlertsEnabled = false;
-      el.status.textContent = 'Đã tắt thông báo kèo.';
+      showPushNotice('Đã tắt thông báo lệnh RT M30.', true);
     } catch (error) {
-      el.status.textContent = 'Không tắt được thông báo: ' + error.message;
+      showPushNotice('Không tắt được thông báo: ' + error.message);
     } finally {
       button.disabled = false;
       syncSignalAlertButton();
@@ -653,9 +735,9 @@ async function toggleSignalAlerts() {
   try {
     await authPost('/api/alerts/signals', { sessionId: authState.sessionId, enabled: true });
     signalAlertsEnabled = true;
-    el.status.textContent = 'Đã bật thông báo kèo: có BUY/SELL mới là điện thoại báo ngay (Entry, SL, TP1-3).';
+    showPushNotice('Đã bật: giá chạm ô RT M30 là điện thoại báo lệnh ngay, có Entry, SL và TP1-3.', true);
   } catch (error) {
-    el.status.textContent = 'Không bật được thông báo kèo: ' + error.message;
+    showPushNotice('Không bật được thông báo lệnh: ' + error.message);
   }
   syncSignalAlertButton();
 }
@@ -796,7 +878,8 @@ function openLogin(message = '') {
   el.sessionKickNotice?.classList.add('hidden');
   el.authScreen?.classList.remove('hidden');
   el.loginError.textContent = message;
-  window.setTimeout(() => el.loginUsername?.focus(), 0);
+  // On a phone the keyboard would cover the form before it has been read.
+  if (!window.matchMedia('(pointer: coarse), (max-width: 620px)').matches) window.setTimeout(() => el.loginUsername?.focus(), 0);
 }
 // --------------------------------------------------------------------------
 
@@ -808,6 +891,16 @@ function syncAuthUi() {
   el.accountName.textContent = authState.user
     ? `${authState.user.displayName || authState.user.username}`
     : 'Khách';
+  const avatar = document.querySelector('#accountAvatar');
+  const tierLabel = document.querySelector('#accountTier');
+  if (avatar) avatar.textContent = loggedIn ? el.accountName.textContent.trim().charAt(0).toUpperCase() : '';
+  if (tierLabel) {
+    tierLabel.textContent = {
+      guest: 'Đăng nhập để học bài miễn phí',
+      member: 'Thành viên thường',
+      vip: authState.user?.role === 'admin' ? 'Quản trị viên' : 'Thành viên VIP',
+    }[currentTier()];
+  }
   if (el.logout) el.logout.textContent = loggedIn ? 'Thoát' : 'Đăng nhập';
   el.logout?.classList.toggle('login-cta', !loggedIn);
   el.adminButton?.classList.toggle('hidden', authState.user?.role !== 'admin');
@@ -991,13 +1084,13 @@ function setAuthMode(mode) {
   });
   const title = document.querySelector('#loginTitle');
   const subtitle = document.querySelector('#loginSubtitle');
-  if (title) title.textContent = registering ? 'Đăng ký' : 'Đăng nhập';
+  if (title) title.textContent = registering ? 'Tạo tài khoản' : 'Chào mừng trở lại';
   if (subtitle) {
     subtitle.textContent = registering
-      ? 'Tạo tài khoản mới, admin duyệt xong là dùng được.'
-      : 'Mỗi tài khoản chỉ dùng trên một thiết bị cùng lúc.';
+      ? 'Điền vài thông tin, admin duyệt xong là dùng được.'
+      : 'Đăng nhập để xem lệnh, công cụ và bài học của bạn.';
   }
-  el.loginButton.textContent = registering ? 'Đăng ký' : 'Đăng nhập';
+  el.loginButton.textContent = registering ? 'Tạo tài khoản' : 'Đăng nhập';
   el.loginPassword.setAttribute('autocomplete', registering ? 'new-password' : 'current-password');
   el.loginPassword.placeholder = registering ? 'Tối thiểu 12 ký tự' : 'Nhập mật khẩu';
   el.loginError.textContent = '';
@@ -1718,11 +1811,14 @@ function colorCandle(candle, phase = null) {
 
 function updatePaneTitles(indicators) {
   if (el.ksiTitle) {
-    el.ksiTitle.textContent = 'BOYS SELLING';
+    // The dot shows the side of the last bar, in the bar's own colour.
+    el.ksiTitle.textContent = 'Boys Selling';
+    el.ksiTitle.style.setProperty('--pane-dot', indicators?.ksi?.at?.(-1)?.color || '#8b93a7');
   }
   if (el.kcxTitle) {
-    el.kcxTitle.textContent = 'BEARISHNESS';
+    el.kcxTitle.textContent = 'Bearishness';
   }
+  window.requestAnimationFrame(positionPaneTitles);
 }
 
 let indicatorComputeRequestId = 0;
@@ -1804,7 +1900,23 @@ function positionVipPaneLock() {
   lock.style.bottom = 'auto';
 }
 
-window.addEventListener('resize', () => window.requestAnimationFrame(positionVipPaneLock));
+// Each indicator name sits at the top of its own pane.
+function positionPaneTitles() {
+  const host = document.querySelector('#chart');
+  if (!chart?.panes || !host) return;
+  const panes = chart.panes();
+  let top = host.offsetTop + 4;
+  [el.ksiTitle, el.kcxTitle].forEach((title, index) => {
+    if (!panes[index + 1]) return;
+    top += panes[index].getHeight() + 1;
+    if (title) title.style.top = `${top}px`;
+  });
+}
+
+window.addEventListener('resize', () => window.requestAnimationFrame(() => {
+  positionVipPaneLock();
+  positionPaneTitles();
+}));
 
 async function renderComputed(candles, dailyCandles, shouldFit = false) {
   if (!isVipUser()) {
@@ -2101,6 +2213,7 @@ function initChart() {
   ensureChartResizeObserver();
   requestAnimationFrame(applyChartSize);
   window.setTimeout(applyChartSize, 300);
+  window.setTimeout(positionPaneTitles, 350);
 }
 
 function nearestLevel(levels) {
@@ -2189,21 +2302,15 @@ function formatEntryRange(signal) {
   return formatTradePrice(signal.entry);
 }
 
-function tradeLevelsFromEntry(entry, isBuy, stopMove = 11) {
-  const base = Number(entry);
-  if (!Number.isFinite(base)) return null;
-
-  const entryLow = isBuy ? base - TRADE_ENTRY_RANGE_MOVE : base;
-  const entryHigh = isBuy ? base : base + TRADE_ENTRY_RANGE_MOVE;
-  const targetBase = isBuy ? entryHigh : entryLow;
+// Entry, SL and TPs come with the arrow from the server.
+function withEntryText(trade, isBuy) {
+  if (!trade) return null;
+  const { entryLow, entryHigh } = trade;
   return {
-    entryLow,
-    entryHigh,
+    ...trade,
     entryText: isBuy
       ? `${formatTradePrice(entryHigh)} - ${formatTradePrice(entryLow)}`
       : `${formatTradePrice(entryLow)} - ${formatTradePrice(entryHigh)}`,
-    sl: isBuy ? targetBase - stopMove : targetBase + stopMove,
-    ...Object.fromEntries(TRADE_TP_MOVES.map((move, n) => [`tp${n + 1}`, isBuy ? targetBase + move : targetBase - move])),
   };
 }
 
@@ -2278,17 +2385,6 @@ function formatTradeSignalMessage(signal) {
 }
 function formatTelegramOpenMessage(signal) {
   return formatTradeSignalMessage(signal);
-}
-
-function formatTelegramConfluenceMessage(signal) {
-  return [
-    `⭐ [ Kèo ${signal.number} ] Hợp lưu OP/KTR`,
-    `${signal.isBuy ? '✅ BUY đẹp' : '✅ SELL đẹp'}`,
-    `Lý do: ${signal.confluence.reason}`,
-    `Entry: ${formatEntryRange(signal)}`,
-    `SL: ${formatTradePrice(signal.sl)} ⚔️`,
-    `TP: ${formatTradePrice(signal.tp1)}`,
-  ].join('\n');
 }
 
 function formatTelegramCloseMessage(signal, result, price) {
@@ -2604,55 +2700,6 @@ function setAdvancedControlsOpen(open) {
   el.advancedControlsButton?.classList.toggle('active', open);
   el.advancedControlsButton?.setAttribute('aria-expanded', open ? 'true' : 'false');
 }
-function confluenceDistanceLimit(levels) {
-  const stepBased = Math.abs(Number(levels.ktrStep || 0)) * 0.35;
-  return clamp(stepBased || 2.5, 1.5, 3);
-}
-
-function nearestNamedLevel(entry, candidates) {
-  return candidates
-    .filter((item) => Number.isFinite(Number(item.price)))
-    .map((item) => ({ ...item, distance: Math.abs(entry - Number(item.price)) }))
-    .sort((a, b) => a.distance - b.distance)[0] || null;
-}
-
-function signalConfluence(signal, levels) {
-  const entry = Number(signal.entry);
-  const maxDistance = confluenceDistanceLimit(levels);
-  const directionOk = signal.isBuy ? levels.price >= levels.op : levels.price <= levels.op;
-  const candidates = signal.isBuy
-    ? [
-        { name: 'KTR-1', price: levels.ktrMinus1 },
-        { name: 'KTR-2', price: levels.ktrMinus2 },
-        { name: '30MA', price: levels.ma30 },
-        { name: 'MLP', price: levels.mlp },
-      ]
-    : [
-        { name: 'KTR+1', price: levels.ktrPlus1 },
-        { name: 'KTR+2', price: levels.ktrPlus2 },
-        { name: 'Pivot 01', price: levels.pivot1 },
-        { name: 'Pivot 02', price: levels.pivot2 },
-      ];
-  const nearest = nearestNamedLevel(entry, candidates);
-  const nearLevelOk = Boolean(nearest && nearest.distance <= maxDistance);
-  const directionText = signal.isBuy ? 'Trên OP' : 'Dưới OP';
-  const levelText = nearest
-    ? `gần ${nearest.name} ${formatPrice(nearest.price)} (${nearest.distance.toFixed(2)} giá)`
-    : 'chưa gần vùng hợp lưu';
-
-  return {
-    ok: directionOk && nearLevelOk,
-    directionOk,
-    nearLevelOk,
-    nearest,
-    maxDistance,
-    reason: `${directionText} + ${levelText}`,
-    rejectReason: !directionOk
-      ? `${signal.side} chưa đúng phía OP`
-      : `cách vùng hợp lưu quá xa, cần <= ${maxDistance.toFixed(2)} giá`,
-  };
-}
-
 function buildTradeSignal(candles, markers, levels) {
   const tradeMarker = markers
     .filter((marker) => marker.kind === 'buy-arrow' || marker.kind === 'sell-arrow')
@@ -2669,7 +2716,7 @@ function buildTradeSignal(candles, markers, levels) {
   const strategyLabel = tradeMarker.strategyLabel || 'KSI';
   const markerEntry = Number(tradeMarker.entry);
   const entry = Number.isFinite(markerEntry) ? markerEntry : candle.close;
-  const tradeLevels = tradeLevelsFromEntry(entry, isBuy, tradeMarker.stopMove);
+  const tradeLevels = withEntryText(tradeMarker.trade, isBuy);
   if (!tradeLevels) return null;
   const { entryLow, entryHigh, entryText, sl } = tradeLevels;
   const risk = Math.abs(entry - sl);
@@ -3908,8 +3955,15 @@ el.logout?.addEventListener('click', async () => {
   }
 });
 
-document.querySelector('#loginCloseButton')?.addEventListener('click', () => {
-  el.authScreen?.classList.add('hidden');
+document.querySelectorAll('#loginCloseButton, #loginSkipButton').forEach((button) => {
+  button.addEventListener('click', () => el.authScreen?.classList.add('hidden'));
+});
+
+document.querySelector('#passwordToggle')?.addEventListener('click', (event) => {
+  const show = el.loginPassword.type === 'password';
+  el.loginPassword.type = show ? 'text' : 'password';
+  event.currentTarget.textContent = show ? 'Ẩn' : 'Hiện';
+  event.currentTarget.setAttribute('aria-pressed', String(show));
 });
 
 el.kickLoginAgain?.addEventListener('click', () => {

@@ -1,7 +1,7 @@
 // How a sent signal ends (TP1-5, break-even, SL) and how many pips it made.
 // Server only: listed in blockedFileNames of server.js.
 const TP_ORDER = ['TP1', 'TP2', 'TP3', 'TP4', 'TP5'];
-const TP_MOVES = [5, 10, 15, 20, 30]; // giá from the entry; same as TRADE_TP_MOVES in app.js
+const TP_MOVES = [5, 10, 15, 20, 30]; // giá from the entry
 const INTERVAL_SECONDS = { '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400, '1d': 86400 };
 
 const minuteOf = (ms) => Math.floor(ms / 60000) * 60;
@@ -124,7 +124,7 @@ function signalResultPips(signal) {
 
 // Entry zone of 4, SL 10-15 (stopMove of the arrow, see indicator-engine.js)
 // and the TPs of TP_MOVES from the entry (1 giá = 10 pip).
-// Same rule as tradeLevelsFromEntry in app.js.
+// The chart gets them with each arrow (marker.trade).
 function tradeLevels(entry, isBuy, stopMove = 11) {
   const step = isBuy ? 1 : -1;
   const entryFar = entry - step * 4;

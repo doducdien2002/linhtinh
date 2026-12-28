@@ -5047,3 +5047,39 @@ body:not(.tier-vip) .pane-label {
   background: #0ecb81;
   box-shadow: 0 0 0 2px #0d1119;
 }
+
+/* Phones: the "Price Line" tag covers the RT zone and candles. The dotted line
+   and the price on the right scale already show the same thing. */
+@media (max-width: 620px) {
+  .level-badge.price {
+    display: none;
+  }
+}
+
+/* Result of switching notifications on/off; the status line is hidden on phones. */
+.push-notice {
+  position: fixed;
+  top: 60px;
+  left: 50%;
+  z-index: 100000;
+  width: min(380px, calc(100vw - 24px));
+  padding: 12px 14px;
+  transform: translateX(-50%);
+  border: 1px solid rgba(240, 185, 11, 0.5);
+  border-radius: 12px;
+  background: #1d1a10;
+  color: #f6d77a;
+  font: 500 14px/1.45 var(--font-ui);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+}
+
+.push-notice.ok {
+  border-color: rgba(14, 203, 129, 0.5);
+  background: #0f1f1a;
+  color: #6ee7b7;
+}
+
+.push-notice.hidden {
+  display: none;
+}

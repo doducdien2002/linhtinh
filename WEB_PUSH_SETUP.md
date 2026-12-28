@@ -8,9 +8,14 @@ Không cần làm gì: lần đầu chạy, máy chủ tự tạo cặp khóa VA
 
 Muốn tự quản lý khóa thì đặt cả `VAPID_PUBLIC_KEY` và `VAPID_PRIVATE_KEY` (tạo bằng `npx web-push generate-vapid-keys --json`); khi đó máy chủ dùng khóa trong biến môi trường. `VAPID_SUBJECT` mặc định là `https://www.kimchivang.net`.
 
-## Thông báo kèo
+## Thông báo lệnh RT M30
 
-Mỗi khi nến 5m XAUUSD đóng mà có kèo BUY/SELL mới được vẽ trên chart, máy chủ gửi thông báo (Entry, SL, TP1–TP3) cho mọi thành viên VIP đã bấm 🔔 để bật, kể cả khi họ đã tắt web.
+Khi giá XAUUSD quay lại chạm ô RT SELL / RT BUY còn hiệu lực của khung M30, máy chủ gửi lệnh cho mọi thành viên VIP đã bấm 🔔, kể cả khi họ đã tắt web. Mỗi ô chỉ báo một lần.
+
+- Entry: vùng tính từ mép ô M30 gần giá; chờ nến M5 đóng cùng chiều rồi mới vào. SL: sau ô 2 giá, trong khoảng 10–15 giá. TP1/TP2/TP3: 10/20/30 giá.
+- Cách tính nằm ở `rtOrder` trong `rt-alerts.js`.
+
+Kèo theo mũi tên BUY/SELL không gửi về điện thoại nữa, chỉ còn gửi Telegram.
 
 ## Bật trên điện thoại
 

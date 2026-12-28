@@ -1,0 +1,408 @@
+/* What customers meet first: sign-in, account card, VIP upsell, indicator
+   labels. Loaded after styles.css, colours come from its --ui-* variables. */
+
+/* ---------- indicator names on the chart ---------- */
+/* left: clear of the drawing toolbar (desktop) and drawing button (phone) */
+.pane-label,
+body.m-layout .pane-label {
+  left: 62px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(15, 19, 28, 0.78);
+  color: #c3c8d4;
+  font: 600 11px/1 var(--font-ui);
+  text-shadow: none;
+}
+
+.pane-label::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--pane-dot, #5b8def);
+}
+
+body:not(.tier-vip) .pane-label {
+  display: none;
+}
+
+/* ---------- locked indicator pane: one slim, plain row ---------- */
+.vip-pane-lock {
+  justify-content: center;
+  padding: 0 16px;
+  border-top: 1px solid var(--ui-line);
+  background: #131722;
+}
+
+.vip-pane-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  max-width: 400px;
+}
+
+.vip-pane-lock .vip-pane-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.vip-pane-lock:hover .vip-pane-icon {
+  background: none;
+}
+
+.vip-pane-icon svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: var(--ui-gold);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+
+.vip-pane-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.vip-pane-lock strong {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.vip-pane-lock small {
+  margin-top: 2px;
+  color: #9aa3b5;
+  line-height: 1.25;
+}
+
+.vip-pane-cta {
+  flex: none;
+  padding: 10px 15px;
+  border-radius: 999px;
+  background: rgba(240, 185, 11, 0.14);
+  color: #f7cf4a;
+  font-size: 13px;
+  font-weight: 600;
+  transition: background 0.18s ease;
+}
+
+.vip-pane-lock:hover .vip-pane-cta {
+  background: rgba(240, 185, 11, 0.24);
+}
+
+/* ---------- sign-in ---------- */
+.login-panel {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  width: min(420px, 100%);
+  max-height: calc(100dvh - 36px);
+  padding: 28px;
+  overflow-y: auto;
+  border-radius: 22px;
+  background: #151a24;
+}
+
+.login-logo {
+  border-radius: 13px;
+  box-shadow: none;
+}
+
+.login-panel h1 {
+  margin: 4px 0 0;
+  font-size: 25px;
+  letter-spacing: -0.01em;
+}
+
+.login-panel p {
+  margin-top: 6px;
+  font-size: 14px;
+}
+
+.login-panel label {
+  gap: 8px;
+  font-size: 13px;
+}
+
+.login-panel input {
+  width: 100%;
+  height: 50px;
+  padding: 0 14px;
+  border-radius: 13px;
+  font-size: 16px;
+}
+
+.password-field {
+  position: relative;
+  display: block;
+}
+
+.password-field input {
+  padding-right: 68px;
+}
+
+.login-panel .password-toggle {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 60px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-gold);
+  font: 600 13px/1 var(--font-ui);
+  box-shadow: none;
+}
+
+.auth-mode-tabs {
+  border-radius: 13px;
+}
+
+.login-panel .auth-mode-tabs button {
+  height: 40px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+.login-panel #loginButton {
+  height: 52px;
+  border-radius: 14px;
+  background: var(--ui-gold);
+  font-size: 16px;
+  box-shadow: none;
+}
+
+.login-error:not(:empty) {
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: rgba(246, 70, 93, 0.12);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.login-info {
+  border-radius: 12px;
+  font-weight: 500;
+}
+
+.google-button-host {
+  overflow: hidden;
+}
+
+.google-login small {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.login-panel .login-skip {
+  height: 44px;
+  margin: -4px 0 0;
+  border: 0;
+  background: transparent;
+  color: #c3c8d4;
+  font: 500 14px/1 var(--font-ui);
+  box-shadow: none;
+}
+
+.login-panel .login-skip:hover {
+  color: var(--ui-ink);
+}
+
+.login-panel .login-close,
+.vip-close {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ui-raised);
+}
+
+.login-panel button:hover {
+  transform: none;
+}
+
+.login-panel button:focus-visible,
+.vip-card button:focus-visible,
+.vip-card a:focus-visible,
+.vip-pane-lock:focus-visible .vip-pane-card {
+  outline: 2px solid var(--ui-gold);
+  outline-offset: 2px;
+}
+
+/* ---------- VIP window ---------- */
+.vip-card {
+  border-color: var(--ui-line);
+  border-radius: 22px;
+  background: #151a24;
+}
+
+.vip-badge {
+  background: rgba(240, 185, 11, 0.14);
+  color: var(--ui-gold);
+  letter-spacing: 0.04em;
+}
+
+.vip-features {
+  gap: 11px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+}
+
+.vip-features li {
+  padding-left: 28px;
+  font-size: 14.5px;
+}
+
+.vip-primary,
+.vip-secondary {
+  height: 52px;
+  border-radius: 14px;
+  font-size: 16px;
+}
+
+.vip-primary {
+  background: var(--ui-gold);
+  box-shadow: none;
+}
+
+/* ---------- account card (phone menu) ---------- */
+.account-avatar,
+.account-tier {
+  display: none;
+}
+
+.m-sheet .account-actions {
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid #363a45;
+  border-radius: 16px;
+  background: #262b37;
+}
+
+.m-sheet .account-avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  order: -2;
+  border-radius: 50%;
+  background: #3a4153;
+  color: #e8eaf0;
+  font: 700 18px/1 var(--font-ui);
+}
+
+.m-sheet .account-avatar:empty::before {
+  content: '';
+  width: 22px;
+  height: 22px;
+  background: #aeb6c8;
+  -webkit-mask: var(--person) center / contain no-repeat;
+  mask: var(--person) center / contain no-repeat;
+  --person: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='8' r='4.2'/%3E%3Cpath d='M4 20.5c0-4 3.6-6.3 8-6.3s8 2.3 8 6.3z'/%3E%3C/svg%3E");
+}
+
+body.tier-vip .m-sheet .account-avatar {
+  background: var(--ui-gold);
+  color: var(--ui-gold-ink);
+}
+
+.m-sheet .account-id {
+  flex: 1 1 0;
+  min-width: 0;
+  order: -1;
+}
+
+.m-sheet .account-name {
+  display: block;
+  overflow: hidden;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-sheet .account-tier {
+  display: block;
+  margin-top: 3px;
+  color: #a3abbd;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.m-sheet .account-button {
+  flex: none;
+  height: 42px;
+  border-radius: 12px;
+}
+
+.m-sheet .account-button.login-cta {
+  border: 0;
+  background: var(--ui-gold);
+  color: var(--ui-gold-ink);
+}
+
+/* ---------- phones: windows slide up from the bottom, near the thumb ---------- */
+@media (max-width: 620px) {
+  .auth-screen,
+  .vip-modal {
+    place-items: end stretch;
+    padding: 0;
+  }
+
+  .login-panel,
+  .vip-card {
+    width: 100%;
+    max-height: 94dvh;
+    padding: 24px 20px calc(16px + env(safe-area-inset-bottom));
+    overflow-y: auto;
+    border-width: 1px 0 0;
+    border-radius: 24px 24px 0 0;
+    animation: sheet-up 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .login-panel,
+  .vip-card,
+  .m-sheet-body {
+    scrollbar-width: none;
+  }
+
+  /* the small gold name covered the time scale */
+  .watermark::after {
+    display: none;
+  }
+
+  /* clear of the round drawing button at the bottom left */
+  .vip-pane-lock {
+    justify-content: center;
+    padding: 0 12px 0 66px;
+  }
+}
+
+@media (max-width: 360px) {
+  .vip-pane-icon {
+    display: none !important;
+  }
+}
+
+@keyframes sheet-up {
+  from { transform: translateY(40px); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-panel,
+  .vip-card {
+    animation: none;
+  }
+}

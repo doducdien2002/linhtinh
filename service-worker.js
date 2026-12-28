@@ -10,7 +10,7 @@ self.addEventListener('push', (event) => {
   const options = {
     body: String(payload.body || 'Bạn có cập nhật tín hiệu giao dịch.'),
     icon: '/app-icon.png',
-    badge: '/app-icon.png',
+    badge: '/notify-badge.png',
     tag: String(payload.tag || 'crazii-notification'),
     renotify: true,
     silent: false,

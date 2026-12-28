@@ -11,7 +11,8 @@
     <link rel="icon" href="/app-icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="stylesheet" href="./fonts/fonts.css?v=1" />
-    <link rel="stylesheet" href="./styles.css?v=20261222-free1" />
+    <link rel="stylesheet" href="./styles.css?v=20261228-rtpush" />
+    <link rel="stylesheet" href="./customer-ui.css?v=20261228-ui3" />
     <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.1.0/dist/lightweight-charts.standalone.production.js"></script>
     <style>
       .admin-tabs { display: flex; gap: 8px; margin-bottom: 12px; }
@@ -121,7 +122,11 @@
 
         <div class="account-actions">
           <button id="adminButton" class="account-button hidden" type="button">QL TK</button>
-          <span id="accountName" class="account-name">...</span>
+          <span id="accountAvatar" class="account-avatar" aria-hidden="true"></span>
+          <span class="account-id">
+            <span id="accountName" class="account-name">...</span>
+            <small id="accountTier" class="account-tier"></small>
+          </span>
           <button id="logoutButton" class="account-button" type="button">Thoát</button>
         </div>
 
@@ -193,11 +198,14 @@
         <div class="watermark">
           <strong>KIM CHỈ VÀNG</strong><span></span>
         </div>
-        <div id="ksiTitle" class="pane-label ksi-label">BOYS SELLING</div>
-        <div id="kcxTitle" class="pane-label kcx-label">BEARISHNESS</div>
+        <div id="ksiTitle" class="pane-label ksi-label">Boys Selling</div>
+        <div id="kcxTitle" class="pane-label kcx-label">Bearishness</div>
         <button id="vipPaneLock" class="vip-pane-lock" type="button" data-vip-lock hidden>
-          <span class="vip-pane-icon" aria-hidden="true">🔒</span>
-          <span><strong>Chỉ báo BOYS SELLING · BEARISHNESS</strong><small>Dành cho thành viên VIP. Bấm để mở khóa.</small></span>
+          <span class="vip-pane-card">
+            <span class="vip-pane-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg></span>
+            <span class="vip-pane-text"><strong>Lực mua · lực bán</strong><small>Chỉ báo dành cho VIP</small></span>
+            <span class="vip-pane-cta">Mở khóa</span>
+          </span>
         </button>
         <div id="candleCountdown" class="candle-countdown" aria-live="off">Nến --:--</div>
         <div id="status" class="status-pill">Loading real market data...</div>
@@ -242,13 +250,12 @@
           <span class="login-logo">KC</span>
           <div>
             <strong>KIM CHỈ VÀNG</strong>
-            <small>XAUUSD.ca Indicator</small>
+            <small>Biểu đồ vàng XAUUSD trực tiếp</small>
           </div>
         </div>
         <div class="login-intro">
-          <span class="login-eyebrow">XAUUSD.ca</span>
-          <h1 id="loginTitle">Đăng nhập</h1>
-          <p id="loginSubtitle">Mỗi tài khoản chỉ dùng trên một thiết bị cùng lúc.</p>
+          <h1 id="loginTitle">Chào mừng trở lại</h1>
+          <p id="loginSubtitle">Đăng nhập để xem lệnh, công cụ và bài học của bạn.</p>
         </div>
         <div id="authModeTabs" class="auth-mode-tabs" role="tablist">
           <button type="button" class="auth-mode active" data-auth-mode="login" role="tab">Đăng nhập</button>
@@ -260,19 +267,22 @@
         </label>
         <label>
           <span>Tài khoản</span>
-          <input id="loginUsername" autocomplete="username" placeholder="Nhập tài khoản" required spellcheck="false" />
+          <input id="loginUsername" autocomplete="username" autocapitalize="none" placeholder="Nhập tài khoản" required spellcheck="false" />
         </label>
         <label>
           <span>Mật khẩu</span>
-          <input id="loginPassword" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu" required />
+          <span class="password-field">
+            <input id="loginPassword" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu" required />
+            <button id="passwordToggle" class="password-toggle" type="button" aria-pressed="false">Hiện</button>
+          </span>
         </label>
         <label class="register-only">
           <span>Nhập lại mật khẩu</span>
           <input id="registerPassword2" type="password" autocomplete="new-password" placeholder="Nhập lại mật khẩu" />
         </label>
         <label class="register-only">
-          <span>Liên hệ (Zalo / SĐT / email, để admin xác nhận)</span>
-          <input id="registerContact" placeholder="Không bắt buộc" maxlength="120" />
+          <span>Zalo hoặc số điện thoại</span>
+          <input id="registerContact" placeholder="Để admin xác nhận, không bắt buộc" maxlength="120" />
         </label>
         <div id="loginError" class="login-error"></div>
         <div id="loginInfo" class="login-info"></div>
@@ -280,8 +290,9 @@
         <div id="googleLoginBlock" class="google-login hidden">
           <div class="login-divider"><span>hoặc</span></div>
           <div id="googleButton" class="google-button-host"></div>
-          <small>Lần đầu đăng nhập Google, tài khoản cần admin duyệt mới vào được.</small>
+          <small>Lần đầu dùng Google cần admin duyệt mới vào được.</small>
         </div>
+        <button id="loginSkipButton" class="login-skip" type="button">Xem biểu đồ, chưa cần đăng nhập</button>
       </form>
     </section>
 
@@ -312,15 +323,15 @@
       <div class="vip-card">
         <button type="button" class="vip-close" data-vip-close aria-label="Đóng">&times;</button>
         <span class="vip-badge">VIP</span>
-        <h2 id="vipModalTitle">Mở khóa đầy đủ KIM CHỈ VÀNG</h2>
+        <h2 id="vipModalTitle">Mở khóa toàn bộ công cụ</h2>
         <p id="vipModalLead"></p>
         <ul class="vip-features">
-          <li>Mũi tên BUY / SELL và trạng thái kèo TÍN HIỆU</li>
+          <li>Mũi tên BUY / SELL và bảng TÍN HIỆU</li>
           <li>Xu hướng nhiều khung và bảng Nhận định</li>
           <li>Vùng RT, đường giá KTR, OP, Pivot</li>
-          <li>Chỉ báo BOYS SELLING · BEARISHNESS</li>
-          <li>Thông báo kèo về điện thoại</li>
-          <li>Trọn bộ 43 bài học có video minh họa và giọng đọc</li>
+          <li>Chỉ báo lực mua, lực bán</li>
+          <li>Thông báo lệnh RT M30 về điện thoại</li>
+          <li>Trọn bộ 43 bài học có video và giọng đọc</li>
         </ul>
         <div class="vip-actions">
           <button type="button" id="vipPrimaryButton" class="vip-primary">Đăng nhập / Đăng ký</button>
@@ -390,7 +401,7 @@
     <script src="./rt-zones.js?v=20261228-near"></script>
     <script src="./trend-structure.js?v=20261228-flip2"></script>
     <script src="./smc-layer.js?v=20261222-smc1"></script>
-    <script src="./app.js?v=20261228-hide-arrows"></script>
+    <script src="./app.js?v=20261228-ui3"></script>
     <section id="learnPanel" class="learn-panel" hidden aria-label="Khóa học">
       <header class="learn-top">
         <button type="button" class="learn-icon" data-learn="back" aria-label="Danh sách bài" hidden>&#8592;</button>
@@ -400,8 +411,8 @@
       </header>
       <div class="learn-body"></div>
     </section>
-    <script src="./price-alerts.js?v=20261218-notify1"></script>
+    <script src="./price-alerts.js?v=20261228-rtpush"></script>
     <script src="./learn.js?v=20261222-free1"></script>
-    <script src="./mobile-layout.js?v=20261218-alert1"></script>
+    <script src="./mobile-layout.js?v=20261228-ui3"></script>
   </body>
 </html>

@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "firebase-admin": "^13.6.0",
+    "terser": "^5.51.4",
     "tradingview-api-adapter": "^2.0.0",
     "web-push": "^3.6.7"
   },

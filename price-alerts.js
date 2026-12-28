@@ -2,7 +2,7 @@
 // the live quote reaches it. The server watches the price (see
 // handlePriceAlertsApi in server.js), so it works with the site closed.
 // Uses app.js globals: authState, authPost, isVipUser, chart, candleSeries,
-// currentCandles, el, enableLockScreenPush.
+// currentCandles, el, enableLockScreenPush, pushBlocker.
 (function () {
   'use strict';
 
@@ -202,7 +202,7 @@
     }
     pushBox.className = 'price-alert-push';
     const text = document.createElement('span');
-    text.textContent = 'Thiết bị này chưa bật thông báo, cảnh báo sẽ không hiện trên màn hình.';
+    text.textContent = pushBlocker() || 'Thiết bị này chưa bật thông báo, cảnh báo sẽ không hiện trên màn hình.';
     const enable = document.createElement('button');
     enable.type = 'button';
     enable.textContent = 'Bật thông báo';
