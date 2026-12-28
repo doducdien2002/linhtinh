@@ -33,9 +33,9 @@ test('finds the touch in the candles when the live feed is down', () => {
   assert.equal(hits.length, 1);
 });
 
-test('stays quiet for a zone touched long ago', () => {
+test('stays quiet for a zone touched long ago that price has not left by 10 giá', () => {
   const { w, hits } = watcher();
-  const later = [...base, bar(3, 92, 102, 91, 93), bar(4, 93, 95, 90, 91), bar(5, 91, 94, 90, 93)];
+  const later = [...base, bar(3, 92, 102, 91, 93), bar(4, 93, 95, 91, 92), bar(5, 92, 94, 91, 93)];
   w.update('30m', later, at(5));
   w.tick(104);
   assert.equal(hits.length, 0);
@@ -94,4 +94,42 @@ test('a touch comes with every drawn zone, already touched ones too', () => {
   w.update('30m', [bar(9, 97, 98, 96, 97)], at(9));
   w.tick(100);
   assert.deepEqual(seen, [['sell', [touched, zone]]]);
+});
+
+test('a second touch after price moved 10 giá away gives a second order, a third none', () => {
+  const seen = [];
+  const w = createRtWatcher({ computeZones: computeRtZones, onTouch: (zone) => seen.push([zone.id, zone.touch]) });
+  w.update('30m', [...base, bar(3, 92, 95, 91, 94)], at(3));
+  for (const price of [100, 91, 100]) w.tick(price); // 9 giá away: not enough
+  assert.equal(seen.length, 1);
+  for (const price of [90, 99, 100, 104, 85, 101]) w.tick(price);
+  const id = `30m:sell:${T0 + 1800}`;
+  assert.deepEqual(seen, [[id, 1], [`${id}:2`, 2]]);
+  w.update('30m', [...base, bar(3, 92, 104, 85, 101)], at(3, 120));
+  w.tick(101);
+  assert.equal(seen.length, 2);
+  assert.match(rtOrderMessage(rtOrder({ side: 'sell', bottom: 3630, top: 3641 }, 3630), 'XAUUSD', 4, 2).title, /LỆNH 4 · SELL XAUUSD · RT M30 · lần 2$/);
+});
+
+test('a zone price broke through gives no second order', () => {
+  const { w, hits } = watcher();
+  w.update('30m', [...base, bar(3, 92, 95, 91, 94)], at(3));
+  w.tick(100);
+  w.tick(88);
+  w.update('30m', [...base, bar(3, 92, 112, 88, 111), bar(4, 111, 112, 88, 89)], at(4));
+  w.tick(101);
+  assert.equal(hits.length, 1);
+});
+
+test('after a restart the touches so far are read from the candles', () => {
+  const once = [...base, bar(3, 92, 102, 91, 93), bar(4, 93, 95, 88, 90)];
+  const first = watcher();
+  first.w.update('30m', [...once, bar(5, 90, 94, 90, 93)], at(5));
+  assert.equal(first.hits.length, 0);
+  first.w.tick(100);
+  assert.deepEqual(first.hits, [[`30m:sell:${T0 + 1800}:2`, 100]]);
+  const second = watcher();
+  second.w.update('30m', [...once, bar(5, 90, 101, 89, 90), bar(6, 90, 92, 85, 91)], at(6));
+  second.w.tick(100);
+  assert.equal(second.hits.length, 0);
 });

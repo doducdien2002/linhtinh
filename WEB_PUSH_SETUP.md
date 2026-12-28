@@ -10,7 +10,7 @@ Muốn tự quản lý khóa thì đặt cả `VAPID_PUBLIC_KEY` và `VAPID_PRIV
 
 ## Thông báo lệnh RT M30
 
-Khi giá XAUUSD quay lại chạm ô RT SELL / RT BUY còn hiệu lực của khung M30, máy chủ gửi lệnh cho mọi thành viên VIP đã bấm 🔔, kể cả khi họ đã tắt web. Mỗi ô chỉ báo một lần.
+Khi giá XAUUSD quay lại chạm ô RT SELL / RT BUY còn hiệu lực của khung M30, máy chủ gửi lệnh cho mọi thành viên VIP đã bấm 🔔, kể cả khi họ đã tắt web. Mỗi ô báo tối đa hai lần: lần 2 khi giá đã rời ô ít nhất 10 giá rồi quay lại (tiêu đề có chữ "lần 2"). Giá phá qua ô thì ô hết hiệu lực, không báo nữa. Lần chạm mà lệnh không được gửi (giờ nghỉ, bị ô ngược chắn, lệnh trước chưa xong) vẫn tính là một lần.
 
 - Entry: vùng tính từ mép ô M30 gần giá; chờ nến M5 đóng cùng chiều rồi mới vào. SL: sau ô 2 giá, trong khoảng 10–15 giá. TP1/TP2/TP3: 10/20/30 giá.
 - Cách tính nằm ở `rtOrder` trong `rt-alerts.js`.

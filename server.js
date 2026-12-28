@@ -2827,7 +2827,7 @@ async function sendRtOrder(zone, price, drawn) {
   });
   if (!saved) return; // sent before a restart
   if (saved.number) order.number = saved.number;
-  const message = rtOrderMessage(order, RT_ALERT_SYMBOL, order.number);
+  const message = rtOrderMessage(order, RT_ALERT_SYMBOL, order.number, zone.touch);
   // Kept in the signal box too; a failure there must not stop the notification.
   await signalFeed.add({ id: rtPostId(zone.id), kind: 'rt', title: message.title, text: message.body, order })
     .catch((error) => console.warn(`RT order not saved in the box: ${error.message}`));
