@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { computeRtZones } = require('../indicator-engine');
-const { createRtWatcher, rtOrder, rtOrderMessage } = require('../rt-alerts');
+const { createRtWatcher, rtOrder, rtBlockingZone, rtOrderMessage } = require('../rt-alerts');
 
 const T0 = 1800000000 - (1800000000 % 1800);
 const bar = (i, open, high, low, close) => ({ time: T0 + i * 1800, open, high, low, close, volume: 1 });
@@ -70,4 +70,28 @@ test('a price jump: enter at the live price, or not at all past the zone', () =>
   assert.equal(rtOrder({ side: 'buy', bottom: 3580, top: 3600 }, 3595).entry, 3595);
   assert.equal(rtOrder({ side: 'buy', bottom: 3590, top: 3600 }, 3589), null);
   assert.equal(rtOrder({ side: 'sell', bottom: 3590, top: 3600 }, 3601), null);
+});
+
+test('no order when a drawn zone of the other side is before TP1', () => {
+  // 28/12 23:01: BUY 3596.2 right under the SELL zone 3596.93-3603.47.
+  const buy = rtOrder({ side: 'buy', bottom: 3588.56, top: 3596.23 }, 3596.23);
+  const above = { side: 'sell', status: 'active', bottom: 3596.93, top: 3603.47 };
+  assert.equal(rtBlockingZone(buy, [above]), above);
+  assert.equal(rtBlockingZone(buy, [{ ...above, status: 'expired' }]), undefined);
+  assert.equal(rtBlockingZone(buy, [{ ...above, bottom: 3606.5, top: 3612 }]), undefined); // past TP1
+  assert.equal(rtBlockingZone(buy, [{ ...above, bottom: 3580, top: 3590 }]), undefined); // behind the entry
+  assert.equal(rtBlockingZone(buy, [{ ...above, side: 'buy' }]), undefined);
+  const sell = rtOrder({ side: 'sell', bottom: 3630, top: 3641 }, 3630);
+  assert.ok(rtBlockingZone(sell, [{ side: 'buy', status: 'active', bottom: 3615, top: 3622 }]));
+  assert.equal(rtBlockingZone(sell, [{ side: 'buy', status: 'active', bottom: 3610, top: 3619 }]), undefined);
+});
+
+test('a touch comes with every drawn zone, already touched ones too', () => {
+  const seen = [];
+  const zone = { status: 'active', retestTime: null, bottom: 100, top: 110, side: 'sell', time: T0 };
+  const touched = { ...zone, side: 'buy', retestTime: T0, bottom: 80, top: 95 };
+  const w = createRtWatcher({ computeZones: () => [touched, zone], onTouch: (hit, price, drawn) => seen.push([hit.side, drawn]) });
+  w.update('30m', [bar(9, 97, 98, 96, 97)], at(9));
+  w.tick(100);
+  assert.deepEqual(seen, [['sell', [touched, zone]]]);
 });

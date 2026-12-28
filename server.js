@@ -4,7 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { tv } = require('tradingview-api-adapter');
 const { computeLevels, computeSessionLevels, computeIndicators, computeRtZones } = require('./indicator-engine');
-const { RT_ALERT_FRAMES, rtOrder, rtOrderMessage, createRtWatcher } = require('./rt-alerts');
+const { RT_ALERT_FRAMES, rtOrder, rtBlockingZone, rtOrderMessage, createRtWatcher } = require('./rt-alerts');
 const { createRtJournal } = require('./rt-journal');
 const { createAvatars } = require('./avatars');
 const { cleanOrder, manualOrderMessage } = require('./manual-orders');
@@ -2263,7 +2263,7 @@ async function buildDailySummary(db, dateKey) {
   ].join('\n');
 }
 
-// The RT orders' own summary at 22:00, in the box and on the phones. A server
+// The RT orders' own summary at 23:00, in the box and on the phones. A server
 // that was down then sends it as soon as it is back.
 let rtSummaryDay = '';
 let rtSummaryRunning = false;
@@ -2702,9 +2702,9 @@ let rtRefreshRunning = false;
 let rtSending = Promise.resolve();
 const rtWatcher = createRtWatcher({
   computeZones: computeRtZones,
-  onTouch: (zone, price) => {
+  onTouch: (zone, price, drawn) => {
     // One after the other, so two zones touched together see each other.
-    rtSending = rtSending.then(() => sendRtOrder(zone, price)).catch((error) => console.warn(`RT order failed: ${error.message}`));
+    rtSending = rtSending.then(() => sendRtOrder(zone, price, drawn)).catch((error) => console.warn(`RT order failed: ${error.message}`));
   },
 });
 const onRtPrice = (price) => {
@@ -2799,10 +2799,19 @@ async function runRtCheck() {
   }
 }
 
-async function sendRtOrder(zone, price) {
+async function sendRtOrder(zone, price, drawn) {
+  if (rtJournal.isResting()) {
+    console.log(`RT order ${zone.id}: not sent, no orders between 23:00 and 6:00.`);
+    return;
+  }
   const order = rtOrder(zone, price);
   if (!order) {
     console.log(`RT order ${zone.id}: not sent, price ${price} is already past the zone.`);
+    return;
+  }
+  const blocking = rtBlockingZone(order, drawn);
+  if (blocking) {
+    console.log(`RT order ${zone.id}: not sent, ${blocking.side} zone ${blocking.bottom}-${blocking.top} is before TP1.`);
     return;
   }
   if (!getFirestore()) return;

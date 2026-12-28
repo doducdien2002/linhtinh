@@ -7,8 +7,11 @@
 const { advanceSignal, monitorStart, normalizeTpHits } = require('./signal-outcome');
 
 const minuteOf = (ms) => Math.floor(ms / 60000) * 60;
-// The summary goes out at 22:00, so what happens later belongs to the next day.
-const SUMMARY_HOUR = 22;
+// The summary goes out at 23:00, so what ends later is in the next one.
+const SUMMARY_HOUR = 23;
+// After the summary no automatic order goes out until this hour. The first order
+// from then on is number 1; an admin's order before it still has the old day's.
+const START_HOUR = 6;
 const SUMMARY_LEAD_MS = (24 - SUMMARY_HOUR) * 60 * 60 * 1000;
 
 const price = (value) => Number(value).toFixed(1);
@@ -103,6 +106,14 @@ function createRtJournal({ requireDb, ordersName, countersName, dateKey, announc
   const open = new Map(); // id -> order still running
   let queue = Promise.resolve(); // saves and messages, one after the other
   const dayOf = (ms) => dateKey(new Date(ms + SUMMARY_LEAD_MS));
+  const orderDay = (ms) => dateKey(new Date(ms - START_HOUR * 60 * 60 * 1000));
+  // Until 28/12/2026 orders after 22:00 took the next day's first numbers: from
+  // the 29th another counter, so that day starts at 1 too.
+  const counterOf = (day) => `${day < '2026-12-29' ? 'rtOrderNumber' : 'rtDayNumber'}_${day}`;
+  const withDay = (document) => {
+    const order = document.data();
+    return { ...order, signalDate: orderDay(Date.parse(order.openedAt)) };
+  };
   const orders = () => requireDb().collection(ordersName);
 
   function enqueue(job) {
@@ -116,9 +127,9 @@ function createRtJournal({ requireDb, ordersName, countersName, dateKey, announc
   async function add(id, order, symbol, sentAt = 0) {
     const db = requireDb();
     const time = sentAt || now();
-    const signalDate = dayOf(time);
+    const signalDate = orderDay(time);
     const ref = orders().doc(id);
-    const counter = db.collection(countersName).doc(`rtOrderNumber_${signalDate}`);
+    const counter = db.collection(countersName).doc(counterOf(signalDate));
     const saved = await db.runTransaction(async (transaction) => {
       const [known, last] = [await transaction.get(ref), await transaction.get(counter)];
       if (known.exists) return null;
@@ -234,6 +245,11 @@ function createRtJournal({ requireDb, ordersName, countersName, dateKey, announc
     waitingFor: (side) => [...open.values()].find((order) => !order.manual && !order.closed && order.side === side && !order.tpHits.length),
     isQuiet: () => [...open.values()].some((order) => order.quiet),
     dayOf,
+    // Between the summary and the start of the next day's orders.
+    isResting() {
+      const back = (hours) => dateKey(new Date(now() - hours * 60 * 60 * 1000));
+      return back(SUMMARY_HOUR) === back(0) || back(START_HOUR) !== back(0);
+    },
     // The last day whose summary is due.
     finishedDay: () => dateKey(new Date(now() - SUMMARY_HOUR * 60 * 60 * 1000)),
     async summary(key) {
@@ -242,8 +258,8 @@ function createRtJournal({ requireDb, ordersName, countersName, dateKey, announc
       const closed = await orders().where('closedDate', '==', key).get();
       return summaryMessage(
         key,
-        today.docs.map((document) => document.data()),
-        closed.docs.map((document) => document.data()).filter((order) => order.signalDate !== key && order.closeResult !== 'CANCEL'),
+        today.docs.map(withDay).filter((order) => order.signalDate === key),
+        closed.docs.map(withDay).filter((order) => order.signalDate !== key && order.closeResult !== 'CANCEL'),
       );
     },
     idle: () => queue,

@@ -111,9 +111,9 @@ test('day summary: results, total, and orders of the day before that ended', asy
     'Tổng 3 lệnh: 1 thắng, 1 thua, 1 đang chạy', 'Kết quả: -30 pip', '',
     'Lệnh 1 · SELL · ❌ SL · -130 pip', 'Lệnh 2 · BUY · ✅ TP1 (còn chạy) · +100 pip', 'Lệnh 3 · BUY · ⏳ Đang chạy', '', 'Tính theo TP cao nhất đã chạm, chưa trừ spread.',
   ].join('\n'));
-  // 22:10 in Vietnam: after the summary, so it is part of the next one.
+  // 23:10 in Vietnam: after the summary, so it is part of the next one.
   assert.equal(journal.finishedDay(), '2026-12-27');
-  clock.ms = Date.UTC(2026, 11, 28, 15, 10);
+  clock.ms = Date.UTC(2026, 11, 28, 16, 10);
   assert.equal(journal.finishedDay(), '2026-12-28');
   minute();
   journal.tick(3638);
@@ -158,4 +158,40 @@ test('an order before TP1 or SL holds back others of its side', async () => {
   await journal.add('post_c', { ...SELL, manual: true }, 'XAUUSD');
   assert.equal(journal.waitingFor('SELL'), undefined);
   await journal.idle();
+});
+
+test('no automatic orders between 23:00 and 6:00 Vietnam time', () => {
+  const at = (hour, minute) => setup(Date.UTC(2026, 11, 28, hour - 7, minute)).journal.isResting();
+  assert.deepEqual([at(22, 59), at(23, 0), at(23, 59), at(24, 0), at(29, 59), at(30, 0), at(12, 0)], [false, true, true, true, true, false, false]);
+});
+
+test('6:00 starts at number 1, whatever was sent in the night', async () => {
+  const { journal, clock } = setup(Date.UTC(2026, 11, 29, 3)); // 29/12, 10:00
+  await journal.add('a', SELL, 'XAUUSD');
+  clock.ms = Date.UTC(2026, 11, 29, 16); // 23:00
+  assert.equal((await journal.add('b', { ...BUY, manual: true }, 'XAUUSD')).number, 2);
+  clock.ms = Date.UTC(2026, 11, 29, 22, 59); // 5:59
+  assert.equal((await journal.add('c', { ...BUY, manual: true }, 'XAUUSD')).number, 3);
+  journal.tick(3590);
+  clock.ms = Date.UTC(2026, 11, 29, 23); // 6:00
+  assert.equal((await journal.add('d', SELL, 'XAUUSD')).number, 1);
+  const { body } = await journal.summary('2026-12-30');
+  assert.match(body, /^Tổng 1 lệnh: 0 thắng, 0 thua, 1 đang chạy/);
+  assert.match(body, /Lệnh hôm trước vừa xong:\nLệnh 1 \(29\/12\) · SELL · ✅ TP3.*\nLệnh 2 \(29\/12\) \(admin\).*\nLệnh 3 \(29\/12\) \(admin\)/);
+});
+
+test('orders numbered for 29/12 in the evening of the 28th do not take its numbers', async () => {
+  const db = createLocalFirestore();
+  const { journal, clock } = setup(Date.UTC(2026, 11, 28, 16, 1), db); // 23:01
+  // As the version before saved it.
+  await journal.add('a', BUY, 'XAUUSD');
+  await db.collection('o').doc('a').set({ signalDate: '2026-12-29', number: 1 }, { merge: true });
+  await db.collection('c').doc('rtOrderNumber_2026-12-29').set({ lastNumber: 2 });
+  clock.ms = Date.UTC(2026, 11, 28, 23, 1); // 6:01
+  journal.tick(3590);
+  await journal.idle();
+  assert.equal((await journal.add('b', SELL, 'XAUUSD')).number, 1);
+  const { body } = await journal.summary('2026-12-29');
+  assert.match(body, /^Tổng 1 lệnh/);
+  assert.match(body, /vừa xong:\nLệnh 1 \(28\/12\) · BUY · ❌ SL/);
 });
