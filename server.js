@@ -3,9 +3,10 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { tv } = require('tradingview-api-adapter');
-const { computeLevels, computeSessionLevels, computeIndicators, computeRtZones } = require('./indicator-engine');
-const { RT_ALERT_FRAMES, rtOrder, rtBlockingZone, rtOrderMessage, createRtWatcher } = require('./rt-alerts');
-const { createRtJournal } = require('./rt-journal');
+const { computeLevels, computeSessionLevels, computeIndicators, computeRtZones, computeTrendStructure } = require('./indicator-engine');
+const { RT_FRAME, RT_TREND_FRAME, decideRtOrder, rtOrderMessage, rtTrend, createRtWatcher } = require('./rt-alerts');
+const { answeredOrderPost, createRtJournal, orderCard, orderPostId, resultPostId } = require('./rt-journal');
+const { rebuildOrders } = require('./rt-rebuild');
 const { createAvatars } = require('./avatars');
 const { cleanOrder, manualOrderMessage } = require('./manual-orders');
 const { createProfileService } = require('./volume-profile');
@@ -83,6 +84,7 @@ const blockedFileNames = new Set([
   'learn-access.js',
   'rt-alerts.js',
   'rt-journal.js',
+  'rt-rebuild.js',
   'avatars.js',
   'manual-orders.js',
   'client-code.js',
@@ -2478,9 +2480,10 @@ async function handleSignalAlertPrefs(req, res) {
 // opened the chat. An admin message can notify every member who switched 🔔 on;
 // tapping the notification opens the box.
 const SIGNAL_BOX_URL = '/?keo=1';
+const signalFeedCollectionName = process.env.FIRESTORE_SIGNAL_FEED_COLLECTION || 'craziiSignalFeed';
 const signalFeed = createFeed({
   requireDb: requireFirestore,
-  postsName: process.env.FIRESTORE_SIGNAL_FEED_COLLECTION || 'craziiSignalFeed',
+  postsName: signalFeedCollectionName,
   imagesName: process.env.FIRESTORE_SIGNAL_FEED_IMAGES_COLLECTION || 'craziiSignalFeedImages',
 });
 // Members' messages are kept apart, so a busy chat never pushes the orders out.
@@ -2560,7 +2563,9 @@ async function notifyFeedPost(post) {
 }
 
 async function viewFeedPost(post, userId) {
-  return { ...viewPost(post, userId), avatar: await avatars.keyOf(post.authorId) };
+  // A fill, TP or SL is shown as an answer to its order, whatever came between.
+  const replyTo = post.replyTo || answeredOrderPost(post.id);
+  return { ...viewPost(post, userId), ...(replyTo ? { replyTo } : {}), avatar: await avatars.keyOf(post.authorId) };
 }
 
 // The message somebody answers: only its id is kept, the page has the rest.
@@ -2586,10 +2591,12 @@ async function createManualOrder(payload, user) {
   const id = createId('post');
   const saved = await rtJournal.add(id, order, RT_ALERT_SYMBOL);
   order.number = saved.number;
-  const card = { ...rtCardOrder(saved), tpHits: [], result: '' };
-  const post = await signalFeed.add({ id, kind: 'admin', text: note, author: 'Admin', authorId: user.id, order: card }, image);
-  await pushToSignalMembers({ ...manualOrderMessage(order, RT_ALERT_SYMBOL, note), requireInteraction: true }, `rt:${id}`)
-    .catch((error) => console.warn(`Order push failed: ${error.message}`));
+  const post = await rtJournal.publish(async () => {
+    const added = await signalFeed.add({ id, kind: 'admin', text: note, author: 'Admin', authorId: user.id, order: orderCard(saved) }, image);
+    await pushToSignalMembers({ ...manualOrderMessage(order, RT_ALERT_SYMBOL, note), requireInteraction: true }, `rt:${id}`)
+      .catch((error) => console.warn(`Order push failed: ${error.message}`));
+    return added;
+  });
   return { post: await viewFeedPost(post, user.id) };
 }
 
@@ -2639,6 +2646,11 @@ async function runSignalFeedAction(action, payload, user) {
   if (action === 'order') {
     if (!isAdmin) throw sessionError(403, 'Chỉ admin tạo lệnh được.');
     return createManualOrder(payload, user);
+  }
+
+  if (action === 'rebuild-orders') {
+    if (!isAdmin) throw sessionError(403, 'Chỉ admin dựng lại kho kèo được.');
+    return rebuildRtOrders();
   }
 
   const id = String(payload.id || '');
@@ -2694,17 +2706,19 @@ async function handleSignalFeedApi(req, res, url) {
 }
 
 // --- RT orders (phone notifications) --------------------------------------------
-// When price comes back to a valid M30 RT zone of XAUUSD, every VIP member who
-// switched 🔔 on gets the order (Entry, SL, TP1-3), even with the site closed.
+// When price comes back to a valid M30 RT zone of XAUUSD that is with the H1
+// trend, every VIP member who switched 🔔 on gets the order (Entry, SL, TP1-4),
+// even with the site closed.
 const RT_ALERT_SYMBOL = 'XAUUSD';
 const RT_ALERT_REFRESH_MS = 60000;
 let rtRefreshRunning = false;
+let rtTrendNow = null; // of H1, from its last closed candle
 let rtSending = Promise.resolve();
 const rtWatcher = createRtWatcher({
   computeZones: computeRtZones,
-  onTouch: (zone, price, drawn) => {
+  onTouch: (...touch) => {
     // One after the other, so two zones touched together see each other.
-    rtSending = rtSending.then(() => sendRtOrder(zone, price, drawn)).catch((error) => console.warn(`RT order failed: ${error.message}`));
+    rtSending = rtSending.then(() => sendRtOrder(...touch)).catch((error) => console.warn(`RT order failed: ${error.message}`));
   },
 });
 const onRtPrice = (price) => {
@@ -2713,30 +2727,41 @@ const onRtPrice = (price) => {
 };
 
 // Every order is followed to its last TP or its SL (rt-journal.js).
-// An admin's order has the id of its message.
-const rtPostId = (orderId) => (orderId.startsWith('post_') ? orderId : `rt-${orderId.replace(/:/g, '-')}`);
+const rtOrdersCollectionName = process.env.FIRESTORE_RT_ORDERS_COLLECTION || 'craziiRtOrders';
 const rtJournal = createRtJournal({
   requireDb: requireFirestore,
-  ordersName: process.env.FIRESTORE_RT_ORDERS_COLLECTION || 'craziiRtOrders',
+  ordersName: rtOrdersCollectionName,
   countersName: runtimeCollectionName,
   dateKey: currentSignalNumberDateKey,
   announce: announceRtResult,
-  onChange: (order) => signalFeed.update(rtPostId(order.id), {
-    order: { ...rtCardOrder(order), tpHits: order.tpHits, result: order.closed ? order.closeResult : '' },
+  onChange: (order) => signalFeed.update(orderPostId(order.id), {
+    order: orderCard(order),
   }),
 });
 
-const rtCardOrder = (order) => ({
-  number: order.number,
-  side: order.side,
-  entry: order.entry,
-  entryFar: order.entryFar,
-  sl: order.originalSl,
-  tps: [order.tp1, order.tp2, order.tp3].filter(Number.isFinite),
-  manual: order.manual === true,
-  pending: order.pending === true,
-});
-
+// Deletes the old orders and works out yesterday's and today's again: see rt-rebuild.js. After
+// the orders being sent, and before the next one.
+function rebuildRtOrders() {
+  const work = rtSending.then(() => rebuildOrders({
+    db: requireFirestore(),
+    ordersName: rtOrdersCollectionName,
+    countersName: runtimeCollectionName,
+    postsName: signalFeedCollectionName,
+    backupName: process.env.FIRESTORE_ORDER_BACKUPS_COLLECTION || 'craziiOrderBackups',
+    journal: rtJournal,
+    computeZones: computeRtZones,
+    computeTrend: computeTrendStructure,
+    dateKey: currentSignalNumberDateKey,
+    symbol: RT_ALERT_SYMBOL,
+    loadCandles: async () => ({
+      h1: await fetchTradingViewHistory(RT_ALERT_SYMBOL, RT_TREND_FRAME, 1100),
+      m30: await fetchTradingViewHistory(RT_ALERT_SYMBOL, RT_FRAME, 1200), // 1000 before each minute of both days
+      m1: await fetchTradingViewHistory(RT_ALERT_SYMBOL, '1m', 4000), // 55 hours at most
+    }),
+  })).finally(() => signalFeed.reload());
+  rtSending = work.catch((error) => console.warn(`RT orders not rebuilt: ${error.message}`));
+  return work;
+}
 async function pushToSignalMembers(notification, deliveryId) {
   const recipients = await signalAlertRecipients(requireFirestore());
   const results = await Promise.all(recipients.map((userId) => (
@@ -2752,7 +2777,7 @@ async function pushToSignalMembers(notification, deliveryId) {
 // A TP, SL or the summary: into the box and to the phones. During a deploy two
 // servers run side by side; the one that saves the message first sends it.
 async function announceRtResult(message, id, ttl) {
-  const post = { id: `rtr-${id.replace(/:/g, '-')}`, kind: 'rt', tone: message.tone, text: `${message.title}\n${message.body}` };
+  const post = { id: resultPostId(id), kind: 'rt', tone: message.tone, text: `${message.title}\n${message.body}` };
   const added = await signalFeed.add(post).catch((error) => {
     console.warn(`RT result not saved in the box: ${error.message}`);
     return post;
@@ -2800,38 +2825,26 @@ async function runRtCheck() {
 }
 
 async function sendRtOrder(zone, price, drawn) {
-  if (rtJournal.isResting()) {
-    console.log(`RT order ${zone.id}: not sent, no orders between 23:00 and 6:00.`);
-    return;
-  }
-  const order = rtOrder(zone, price);
+  const trend = rtTrendNow;
+  const { order, skip } = decideRtOrder(zone, price, drawn, trend, rtJournal);
   if (!order) {
-    console.log(`RT order ${zone.id}: not sent, price ${price} is already past the zone.`);
-    return;
-  }
-  const blocking = rtBlockingZone(order, drawn);
-  if (blocking) {
-    console.log(`RT order ${zone.id}: not sent, ${blocking.side} zone ${blocking.bottom}-${blocking.top} is before TP1.`);
+    console.log(`RT order ${zone.id}: not sent, ${skip}.`);
     return;
   }
   if (!getFirestore()) return;
-  // Zones next to each other would give the same order twice.
-  const earlier = rtJournal.waitingFor(order.side);
-  if (earlier) {
-    console.log(`RT order ${zone.id}: not sent, order ${earlier.number} ${earlier.side} is still before TP1.`);
-    return;
-  }
   const saved = await rtJournal.add(zone.id, order, RT_ALERT_SYMBOL).catch((error) => {
     console.warn(`RT order not numbered: ${error.message}`);
     return { number: 0 };
   });
   if (!saved) return; // sent before a restart
   if (saved.number) order.number = saved.number;
-  const message = rtOrderMessage(order, RT_ALERT_SYMBOL, order.number, zone.touch);
-  // Kept in the signal box too; a failure there must not stop the notification.
-  await signalFeed.add({ id: rtPostId(zone.id), kind: 'rt', title: message.title, text: message.body, order })
-    .catch((error) => console.warn(`RT order not saved in the box: ${error.message}`));
-  await pushToSignalMembers({ ...message, requireInteraction: true }, `rt:${RT_ALERT_SYMBOL}:${zone.id}`);
+  const message = rtOrderMessage(order, RT_ALERT_SYMBOL, order.number, zone.touch, trend);
+  await rtJournal.publish(async () => {
+    // Kept in the signal box too; a failure there must not stop the notification.
+    await signalFeed.add({ id: orderPostId(zone.id), kind: 'rt', title: message.title, text: message.body, order })
+      .catch((error) => console.warn(`RT order not saved in the box: ${error.message}`));
+    await pushToSignalMembers({ ...message, requireInteraction: true }, `rt:${RT_ALERT_SYMBOL}:${zone.id}`);
+  });
 }
 
 async function refreshRtZones() {
@@ -2839,16 +2852,25 @@ async function refreshRtZones() {
   rtRefreshRunning = true;
   try {
     getTradingViewStream(RT_ALERT_SYMBOL).watchers.add(onRtPrice);
-    await Promise.all(Object.keys(RT_ALERT_FRAMES).map(async (frame) => {
-      // 1000 candles, like the chart, so the zones are the same ones.
-      const candles = await fetchTradingViewHistory(RT_ALERT_SYMBOL, frame, 1000);
-      rtWatcher.update(frame, candles, Math.floor(Date.now() / 1000));
-    }));
+    // 1000 candles, like the chart, so the zones and the line are the same ones.
+    const [candles, trendCandles] = await Promise.all([RT_FRAME, RT_TREND_FRAME]
+      .map((frame) => fetchTradingViewHistory(RT_ALERT_SYMBOL, frame, 1000)));
+    const now = Math.floor(Date.now() / 1000);
+    rtTrendNow = rtTrend(trendCandles, now, computeTrendStructure); // before the zones: they can send an order at once
+    rtWatcher.update(RT_FRAME, candles, now);
   } catch (error) {
     console.warn(`RT zones refresh failed: ${error.message}`);
   } finally {
     rtRefreshRunning = false;
   }
+}
+
+// Three seconds into every minute: a candle that just closed counts at once.
+function scheduleRtRefresh() {
+  setTimeout(() => {
+    refreshRtZones();
+    scheduleRtRefresh();
+  }, RT_ALERT_REFRESH_MS - (Date.now() % RT_ALERT_REFRESH_MS) + 3000);
 }
 
 // --- Price alerts ------------------------------------------------------------
@@ -3683,7 +3705,7 @@ server.listen(port, host, () => {
   ensureWebPushKeys();
   setInterval(scanForNewSignal, 5000);
   refreshRtZones();
-  setInterval(refreshRtZones, RT_ALERT_REFRESH_MS);
+  scheduleRtRefresh();
   checkRtOrders();
   setInterval(checkRtOrders, RT_ALERT_REFRESH_MS);
   setInterval(sendDailySummaryIfDue, 30000);

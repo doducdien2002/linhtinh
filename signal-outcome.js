@@ -38,15 +38,23 @@ function monitorStart(signal, nowMs = Date.now()) {
 // forming: it is read again next time, which is safe because
 // - a candle that touches both SL and a new TP counts as SL (order unknown);
 // - the break-even stop set by TP1 only works from the next candle on.
+// `holdStop` (automatic RT orders): the SL stays where it is after TP1. Coming
+// back to it ends the signal with SL, and it keeps the TPs it reached. Reaching
+// entryFar before TP1 fills both ends of the entry zone: avgEntry is the middle
+// and the TPs move with it. They work from the next candle on.
 function advanceSignal(signal, bars, nowMs = Date.now()) {
   const isBuy = isBuySignal(signal);
   const entry = Number(signal.entry);
+  const far = Number(signal.entryFar ?? signal.entry);
   const targets = signalTargets(signal);
   const tpHits = normalizeTpHits(signal.tpHits);
   const from = monitorStart(signal, nowMs);
   const updates = { monitorBar: from };
   const events = [];
+  const levels = Object.fromEntries(targets.map((name) => [name, Number(signal[name.toLowerCase()])]));
   let sl = Number(signal.sl);
+  let averaged = Boolean(signal.avgEntry);
+  let averagedBar = Number.isFinite(signal.avgBar) ? signal.avgBar : -Infinity;
   let breakEven = signal.breakEvenMoved === true;
   let breakEvenBar = Number.isFinite(signal.breakEvenBar) ? signal.breakEvenBar : -Infinity;
 
@@ -56,19 +64,32 @@ function advanceSignal(signal, bars, nowMs = Date.now()) {
     const worst = isBuy ? bar.low : bar.high;
     const best = isBuy ? bar.high : bar.low;
     const stopWorks = !breakEven || bar.time > breakEvenBar;
-    if (stopWorks && (isBuy ? worst <= sl : worst >= sl)) {
+    const stopped = stopWorks && (isBuy ? worst <= sl : worst >= sl);
+    if (signal.holdStop && !averaged && !tpHits.length && far !== entry && (isBuy ? worst <= far : worst >= far)) {
+      // Both entryFar and TP1 in one candle: the order is unknown, not averaged.
+      if (stopped || (isBuy ? best < levels.TP1 : best > levels.TP1)) {
+        averaged = true;
+        averagedBar = bar.time;
+        Object.assign(updates, { avgEntry: Math.round((entry + far) * 50) / 100, avgBar: bar.time });
+        for (const name of targets) {
+          levels[name] = Math.round((levels[name] + updates.avgEntry - entry) * 100) / 100;
+          updates[name.toLowerCase()] = levels[name];
+        }
+      }
+    }
+    if (stopped) {
       const result = breakEven && Math.abs(sl - entry) < 0.000001 ? 'BE' : 'SL';
       events.push({ result, price: worst });
       Object.assign(updates, { closed: true, closedAt: nowMs, closeResult: result });
       break;
     }
-    while (tpHits.length < targets.length) {
+    while (tpHits.length < targets.length && bar.time > averagedBar) {
       const name = targets[tpHits.length];
-      const target = Number(signal[name.toLowerCase()]);
+      const target = levels[name];
       if (!Number.isFinite(target) || (isBuy ? best < target : best > target)) break;
       tpHits.push(name);
       events.push({ result: name, price: best });
-      if (name === 'TP1') {
+      if (name === 'TP1' && !signal.holdStop) {
         updates.originalSl = Number.isFinite(Number(signal.originalSl)) ? Number(signal.originalSl) : sl;
         sl = entry;
         breakEven = true;

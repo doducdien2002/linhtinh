@@ -539,7 +539,7 @@ body.tier-vip .m-sheet .account-avatar {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #10141d;
+  background: #0f1217;
   animation: box-in 0.24s cubic-bezier(0.2, 0.8, 0.3, 1);
 }
 
@@ -601,7 +601,8 @@ body.tier-vip .m-sheet .account-avatar {
   align-items: center;
   gap: 11px;
   padding: calc(12px + env(safe-area-inset-top)) 10px 12px 16px;
-  background: #171c28;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  background: #151920;
 }
 
 .sb-title {
@@ -646,7 +647,8 @@ body.tier-vip .m-sheet .account-avatar {
 .sb-settings {
   flex: none;
   padding-bottom: 6px;
-  background: #171c28;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  background: #151920;
 }
 
 .sb-setting {
@@ -998,6 +1000,7 @@ body.tier-vip .m-sheet .account-avatar {
   overflow: hidden auto;
   padding: 14px 12px 16px;
   overscroll-behavior: contain;
+  overflow-anchor: none; /* draw() in signal-box.js keeps the place */
   scrollbar-color: #333c4f transparent;
   scrollbar-width: thin;
 }
@@ -1040,11 +1043,18 @@ body.tier-vip .m-sheet .account-avatar {
   line-height: 1.55;
 }
 
+/* stays in view while its day is read */
 .sb-day {
+  position: sticky;
+  top: -4px;
+  z-index: 1;
   align-self: center;
-  margin: 10px 0 14px;
-  color: #8f98aa;
-  font-size: 12.5px;
+  margin: 6px 0 12px;
+  padding: 5px 12px;
+  border-radius: 13px;
+  background: #242a35;
+  color: #c6ccd8;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -1129,7 +1139,7 @@ body.tier-vip .m-sheet .account-avatar {
   margin: 0;
   padding: 9px 14px;
   border-radius: 19px;
-  background: #232a39;
+  background: #242a35;
   font-size: 15px;
   line-height: 1.45;
   overflow-wrap: anywhere;
@@ -1232,9 +1242,9 @@ body.tier-vip .m-sheet .account-avatar {
 .sb-pills button {
   height: 25px;
   padding: 0 8px;
-  border: 2px solid #10141d;
+  border: 2px solid #0f1217;
   border-radius: 14px;
-  background: #2c3446;
+  background: #2b3240;
   color: var(--ui-ink);
   font: 600 12px/1 var(--font-ui);
   cursor: pointer;
@@ -1285,18 +1295,33 @@ body.tier-vip .m-sheet .account-avatar {
 }
 
 .sb-popup {
-  grid-column: 1 / -1;
-  justify-self: start;
-  margin-top: 8px;
+  position: absolute;
+  bottom: calc(100% - 14px);
+  left: 38px;
+  z-index: 3;
+  min-width: 266px;
   overflow: hidden;
-  border-radius: 20px;
+  border-radius: 22px;
   background: #283042;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
-  animation: box-in 0.16s ease-out;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  transform-origin: 20px 100%;
+  animation: sb-pop 0.2s cubic-bezier(0.2, 1.2, 0.4, 1);
+}
+
+.sb-popup.below {
+  top: calc(100% - 14px);
+  bottom: auto;
+  transform-origin: 20px 0;
 }
 
 .mine .sb-popup {
-  justify-self: end;
+  right: 0;
+  left: auto;
+  transform-origin: calc(100% - 20px) 100%;
+}
+
+@keyframes sb-pop {
+  from { transform: scale(0.7); opacity: 0; }
 }
 
 .sb-emojis {
@@ -1359,114 +1384,303 @@ body.tier-vip .m-sheet .account-avatar {
   text-align: right;
 }
 
-/* RT order */
-.sb-msg.rt {
+/* order: a ticket with one step per TP, filled when price got there */
+.sb-msg.rt,
+.sb-msg:has(.sb-order) {
   width: 94%;
   grid-template-columns: 30px minmax(0, 1fr) 34px;
 }
 
+.sb-msg.mine:has(.sb-order) {
+  width: 88%;
+  grid-template-columns: 34px minmax(0, 1fr);
+}
+
 .sb-order {
   --side: var(--ui-green);
-  --tint: rgba(14, 203, 129, 0.13);
+  --side-ink: #04281a;
   width: 100%;
-  overflow: hidden;
-  border-radius: 19px;
-  background: #1d2432;
+  box-sizing: border-box;
+  padding: 13px 14px 12px;
+  border-radius: 18px;
+  background: #1c212b;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
 }
 
 .sell .sb-order {
-  --side: #ff6f82;
-  --tint: rgba(246, 70, 93, 0.14);
+  --side: #f6566c;
+  --side-ink: #fff;
 }
 
 .sb-order-head {
   display: flex;
-  align-items: baseline;
-  gap: 7px;
-  padding: 11px 14px;
-  background: var(--tint);
+  align-items: center;
+  gap: 9px;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .sb-order-head b {
-  color: var(--side);
-  font-size: 17px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: var(--side);
+  color: var(--side-ink);
+  font-size: 12.5px;
   font-weight: 800;
+  line-height: 1.2;
 }
 
 .sb-order-head em {
   margin-left: auto;
-  color: #c3c8d4;
-  font-size: 12.5px;
+  color: #98a1b2;
+  font-size: 12px;
   font-style: normal;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 .sb-order dl {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 11px 8px;
-  margin: 12px 14px 0;
-}
-
-.sb-order .entry {
-  grid-column: span 2;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 13px 0 0;
 }
 
 .sb-order dt {
-  color: #9aa3b5;
+  color: #98a1b2;
   font-size: 12px;
 }
 
 .sb-order dd {
-  margin: 2px 0 0;
-  font-size: 16px;
+  margin: 1px 0 0;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.sb-order .tp dd {
-  color: var(--ui-green);
+.sb-order .entry dd,
+.sb-order .sl dd {
+  font-size: 17px;
+}
+
+.sb-order .sl {
+  text-align: right;
 }
 
 .sb-order .sl dd {
-  color: #ff6f82;
+  color: #ff7486;
 }
 
-.sb-order .hit dt::after {
-  content: ' ✓';
-  color: var(--ui-green);
-  font-weight: 800;
+.sb-order ol {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 5px;
+  margin: 13px 0 0;
+  padding: 0;
+  list-style: none;
 }
 
-.sb-order .sl.hit dt::after {
-  content: ' ✕';
-  color: #ff6f82;
+.sb-order li {
+  padding-top: 8px;
+  border-top: 4px solid #333b4a;
+  color: #98a1b2;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
 }
 
-/* what became of an order: TP, SL, summary */
-.sb-text[class*='tone-'] {
-  border-left: 3px solid #e2b64b;
-}
-
-.sb-text[class*='tone-']::first-line {
-  font-weight: 700;
+.sb-order li b {
+  display: block;
+  margin: 1px 0;
+  color: var(--ui-ink);
   font-size: 14px;
+  font-weight: 700;
 }
 
-.sb-text.tone-win {
-  border-left-color: var(--ui-green);
+.sb-order li.hit {
+  border-color: var(--ui-green);
 }
 
-.sb-text.tone-loss {
-  border-left-color: #ff6f82;
+.sb-order li.hit,
+.sb-order li.hit b {
+  color: #45dda3;
 }
 
 .sb-order p {
-  margin: 11px 14px 13px;
-  color: #c3c8d4;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 11px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  color: #c6ccd8;
   font-size: 13px;
+}
+
+.sb-order p::before {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e2b64b;
+  content: '';
+}
+
+.sb-order p.win::before {
+  background: var(--ui-green);
+}
+
+.sb-order p.loss::before {
+  background: #f6566c;
+}
+
+.sb-order p.off::before {
+  background: #7d879a;
+}
+
+/* what became of an order: a tap goes to its card */
+.sb-event {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 11px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 14px 10px 10px;
+  border: 0;
+  border-radius: 18px;
+  background: #1c212b;
+  color: var(--ui-ink);
+  font: 400 13px/1.4 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.sb-event:hover {
+  background: #232935;
+}
+
+.sb-event > i {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(226, 182, 75, 0.16);
+  color: #f0c75e;
+}
+
+.sb-event svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2.4;
+}
+
+.sb-event b,
+.sb-event small {
+  display: block;
+}
+
+.sb-event b {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.sb-event small {
+  color: #a4acbb;
+  font-size: 12.5px;
+  white-space: pre-line;
+}
+
+.sb-event strong {
+  color: #f0c75e;
+  font-size: 16px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sb-event.win > i {
+  background: rgba(14, 203, 129, 0.16);
+}
+
+.sb-event.win > i,
+.sb-event.win strong {
+  color: #45dda3;
+}
+
+.sb-event.loss > i {
+  background: rgba(246, 86, 108, 0.16);
+}
+
+.sb-event.loss > i,
+.sb-event.loss strong {
+  color: #ff7486;
+}
+
+.sb-text.tone-summary::first-line {
+  font-weight: 700;
+}
+
+/* today at a glance, under the header */
+.sb-today {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  background: #151920;
+  color: #a4acbb;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.sb-today[hidden] {
+  display: none;
+}
+
+.sb-today b {
+  color: var(--ui-ink);
+  font-weight: 700;
+}
+
+.sb-today strong {
+  margin-left: auto;
+  color: #45dda3;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sb-today strong.loss {
+  color: #ff7486;
+}
+
+/* the first load */
+.sb-loading {
+  display: grid;
+  gap: 14px;
+  margin-top: auto;
+  padding-left: 38px;
+}
+
+.sb-loading i {
+  width: 82%;
+  height: 128px;
+  border-radius: 18px;
+  background: #1c212b;
+  animation: sb-breathe 1.2s ease-in-out infinite alternate;
+}
+
+.sb-loading i:nth-child(2) {
+  width: 62%;
+  height: 54px;
+  animation-delay: 0.15s;
+}
+
+@keyframes sb-breathe {
+  to { opacity: 0.45; }
 }
 
 /* status, floating above the text field */
@@ -1504,7 +1718,8 @@ body.tier-vip .m-sheet .account-avatar {
   flex: none;
   gap: 9px;
   padding: 10px 12px calc(12px + env(safe-area-inset-bottom));
-  background: #171c28;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  background: #151920;
 }
 
 .sb-editing {
@@ -1568,7 +1783,7 @@ body.tier-vip .m-sheet .account-avatar {
   align-items: flex-end;
   padding: 4px;
   border-radius: 25px;
-  background: #242c3c;
+  background: #242a35;
 }
 
 .sb-tools textarea {
@@ -1671,8 +1886,268 @@ body.tier-vip .m-sheet .account-avatar {
   max-height: 100dvh;
 }
 
-@media (prefers-reduced-motion: reduce) {
+/* Chat feel: grouped bubbles, motion, gestures (signal-box.js) */
+.sb-msg {
+  --pull: 0;
+  position: relative;
+  margin-bottom: 2px;
+  touch-action: pan-y;
+  transform: translateX(calc(var(--pull) * 1px));
+  transition: transform 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+.sb-msg.pulling {
+  transition: none;
+}
+
+.sb-msg.picked {
+  z-index: 2;
+}
+
+/* the answer arrow that comes out when a message is pulled */
+.sb-msg::before {
+  position: absolute;
+  top: 50%;
+  left: -34px;
+  width: 28px;
+  height: 28px;
+  margin-top: -14px;
+  border-radius: 50%;
+  background: #2c3446;
+  color: var(--ui-ink);
+  content: '↩';
+  font-size: 15px;
+  line-height: 28px;
+  text-align: center;
+  opacity: calc((var(--pull) - 14) / 42);
+  pointer-events: none;
+}
+
+.sb-msg.fresh {
+  animation: sb-arrive 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+@keyframes sb-arrive {
+  from { transform: translateY(16px) scale(0.97); opacity: 0; }
+}
+
+.sb-msg.sending .sb-body {
+  opacity: 0.65;
+}
+
+.sb-body {
+  transition: opacity 0.2s;
+}
+
+.sb-retry {
+  grid-column: 2;
+  justify-self: end;
+  min-height: 32px;
+  padding: 0 13px;
+  border: 0;
+  background: none;
+  color: #ff8292;
+  font: 600 12.5px/1 var(--font-ui);
+  cursor: pointer;
+}
+
+/* Bubbles of one sender join on the sender's side. */
+.sb-text,
+.last .sb-text:last-child {
+  border-radius: 5px 19px 19px 5px;
+}
+
+.first .sb-text {
+  border-top-left-radius: 19px;
+}
+
+.last .sb-text {
+  border-bottom-left-radius: 19px;
+}
+
+.mine .sb-text,
+.mine.last .sb-text:last-child {
+  border-radius: 19px 5px 5px 19px;
+}
+
+.mine.first .sb-text {
+  border-top-right-radius: 19px;
+}
+
+.mine.last .sb-text:last-child {
+  border-bottom-right-radius: 19px;
+}
+
+.sb-pills button {
+  transition: background 0.15s, transform 0.12s;
+}
+
+.sb-pills button:active,
+.sb-emojis button:active,
+.sb-tools button:active,
+.sb-jump:active {
+  transform: scale(0.88);
+}
+
+.sb-pills .pop {
+  animation: sb-heart 0.36s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+
+@keyframes sb-heart {
+  from { transform: scale(0.3); }
+  60% { transform: scale(1.25); }
+}
+
+.sb-links button {
+  padding: 0 12px;
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+
+/* back to the newest message */
+.sb-jump-row {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  height: 0;
+}
+
+.sb-jump {
+  position: absolute;
+  right: 0;
+  bottom: 12px;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #2c3446;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  color: var(--ui-gold);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(14px) scale(0.8);
+  transition: opacity 0.18s, transform 0.22s cubic-bezier(0.2, 1.2, 0.4, 1);
+}
+
+.sb-jump.shown {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+
+.sb-jump[data-count]:not([data-count=''])::after {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 19px;
+  height: 19px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: var(--ui-gold);
+  color: var(--ui-gold-ink);
+  content: attr(data-count);
+  font: 800 11px/19px var(--font-ui);
+  text-align: center;
+}
+
+/* The send button lights up once there is something to send. */
+.sb-form:not(:has(.sb-preview:not([hidden]))) textarea:placeholder-shown ~ [type='submit'] {
+  background: #343c4b;
+  color: #98a1b2;
+}
+
+/* open and close */
+.signal-box {
+  animation: sb-fade 0.18s ease-out;
+}
+
+.sb-window {
+  transition: transform 0.2s cubic-bezier(0.4, 0, 0.6, 1);
+}
+
+.signal-box.closing {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease-in;
+}
+
+.closing .sb-window {
+  transform: translateY(24px);
+}
+
+@keyframes sb-fade {
+  from { opacity: 0; }
+}
+
+.sb-tabs button,
+.sb-icon,
+.sb-tools button {
+  transition: background 0.15s, color 0.15s, transform 0.12s, opacity 0.15s;
+}
+
+@media (max-width: 699px) {
   .sb-window {
-    animation: none;
+    animation-name: sb-sheet;
+    animation-duration: 0.3s;
+  }
+
+  .closing .sb-window {
+    transform: translateY(100%) !important;
+  }
+
+  .sb-head {
+    touch-action: none;
+  }
+}
+
+@keyframes sb-sheet {
+  from { transform: translateY(100%); }
+}
+
+/* Touch: hold a message for its menu, so the button's room goes to the message. */
+@media (pointer: coarse) {
+  .sb-msg,
+  .sb-msg.rt {
+    grid-template-columns: 30px minmax(0, auto);
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .sb-msg.rt,
+  .sb-msg:has(.sb-order) {
+    grid-template-columns: 30px minmax(0, 1fr);
+  }
+
+  .sb-msg.mine {
+    grid-template-columns: minmax(0, auto);
+  }
+
+  .sb-msg.mine:has(.sb-order) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sb-msg.mine > * {
+    grid-column: 1;
+  }
+
+  .sb-more {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .signal-box,
+  .signal-box *,
+  .signal-box *::before {
+    animation: none !important;
+    transition: none !important;
   }
 }

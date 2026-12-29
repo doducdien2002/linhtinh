@@ -114,7 +114,12 @@ function createFeed({ requireDb, postsName, imagesName, now = Date.now }) {
     if (posts) posts = posts.filter((item) => item.id !== id);
   }
 
-  return { list, find, add, update, edit, react, image, remove };
+  // The saved messages were changed by somebody else: read them again.
+  function reload() {
+    posts = null;
+  }
+
+  return { list, find, add, update, edit, react, image, remove, reload };
 }
 
 // At most `max` messages per person in `windowMs`.

@@ -3480,7 +3480,8 @@ body.m-layout .tr-table[data-pos='tr'] {
   margin-right: 0;
 }
 
-/* Phone: keep 1m 5m 15m 1D; 1h, 4h and the rest live in the ▾ menu. */
+/* Phone: keep 5m 15m 30m 1D; 1m, 1h, 4h and the rest live in the ▾ menu. */
+body.m-layout .toolbar .timeframe-button[data-timeframe="1m"],
 body.m-layout .toolbar .timeframe-button.tf-wide {
   display: none;
 }

@@ -11,8 +11,8 @@
     <link rel="icon" href="/app-icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="stylesheet" href="./fonts/fonts.css?v=1" />
-    <link rel="stylesheet" href="./styles.css?v=20261228-rtpush" />
-    <link rel="stylesheet" href="./customer-ui.css?v=20261228-tl2" />
+    <link rel="stylesheet" href="./styles.css?v=20261229-m30" />
+    <link rel="stylesheet" href="./customer-ui.css?v=20261229-look" />
     <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.1.0/dist/lightweight-charts.standalone.production.js"></script>
     <style>
       .admin-tabs { display: flex; gap: 8px; margin-bottom: 12px; }
@@ -46,6 +46,7 @@
           <button class="timeframe-button" type="button" data-timeframe="1m">1m</button>
           <button class="timeframe-button" type="button" data-timeframe="5m">5m</button>
           <button class="timeframe-button" type="button" data-timeframe="15m">15m</button>
+          <button class="timeframe-button" type="button" data-timeframe="30m">30m</button>
           <button class="timeframe-button tf-wide" type="button" data-timeframe="1h">1h</button>
           <button class="timeframe-button tf-wide" type="button" data-timeframe="4h">4h</button>
           <button class="timeframe-button" type="button" data-timeframe="1d">1D</button>
@@ -310,13 +311,16 @@
           <label class="sb-setting sb-push-on"><span>Thông báo trên máy này<small>Lệnh RT M30 và tin admin</small></span><input type="checkbox" role="switch" /></label>
           <label class="sb-setting sb-sound"><span>Tiếng kêu<small>Tắt thì tin vẫn hiện, không kêu, không rung</small></span><input type="checkbox" role="switch" /></label>
           <label class="sb-setting sb-open-chat"><span>Mở chat cho thành viên<small>Thành viên VIP nhắn được trong khung này</small></span><input type="checkbox" role="switch" /></label>
+          <button type="button" class="sb-setting sb-rebuild" hidden>Xóa kèo cũ, dựng lại hôm qua và hôm nay</button>
         </div>
+        <div class="sb-today" aria-label="Kết quả hôm nay" hidden></div>
         <div class="sb-ask-push" hidden><span>Máy này chưa bật thông báo</span><button type="button">Bật ngay</button></div>
         <div class="sb-tabs" role="group" aria-label="Lọc tin" hidden>
           <button type="button" data-orders="" aria-pressed="true">Tất cả</button>
           <button type="button" data-orders="1" aria-pressed="false">Chỉ kèo</button>
         </div>
         <div class="sb-list"></div>
+        <div class="sb-jump-row"><button type="button" class="sb-jump" tabindex="-1" aria-label="Xuống tin mới nhất"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button></div>
         <div class="sb-message" role="status"></div>
         <p class="sb-closed" hidden>Chỉ admin nhắn được, bạn vẫn thả cảm xúc được</p>
         <form class="sb-form" hidden>
@@ -471,7 +475,7 @@
     <script src="./rt-zones.js?v=20261228-near"></script>
     <script src="./trend-structure.js?v=20261228-flip2"></script>
     <script src="./smc-layer.js?v=20261222-smc1"></script>
-    <script src="./app.js?v=20261228-avt1"></script>
+    <script src="./app.js?v=20261229-h1"></script>
     <section id="learnPanel" class="learn-panel" hidden aria-label="Khóa học">
       <header class="learn-top">
         <button type="button" class="learn-icon" data-learn="back" aria-label="Danh sách bài" hidden>&#8592;</button>
@@ -484,7 +488,7 @@
     <script src="./price-alerts.js?v=20261228-rtpush"></script>
     <script src="./avatar.js?v=20261228-avt1"></script>
     <script src="./order-text.js?v=20261228-tl2"></script>
-    <script src="./signal-box.js?v=20261228-tl2"></script>
+    <script src="./signal-box.js?v=20261229-h1"></script>
     <script src="./learn.js?v=20261222-free1"></script>
     <script src="./mobile-layout.js?v=20261228-chat3"></script>
   </body>

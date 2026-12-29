@@ -694,7 +694,7 @@ async function syncPushSubscription() {
 }
 
 // --- Signal notifications (🔔) -------------------------------------------------
-// On: this device gets the RT M30 orders (Entry, SL, TP1-3) when XAUUSD touches
+// On: this device gets the RT M30 orders (Entry, SL, TP1-4) when XAUUSD touches
 // an RT SELL / RT BUY zone, and the admin's messages, even with the site closed.
 // Every device has its own switch. The server does the watching (sendRtOrder).
 let signalAlertsEnabled = null; // null = not known yet

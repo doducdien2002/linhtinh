@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { cleanOrder, manualOrderMessage } = require('../manual-orders');
-const { createRtJournal } = require('../rt-journal');
+const { answeredOrderPost, createRtJournal, orderPostId, resultPostId } = require('../rt-journal');
 const { createLocalFirestore } = require('../local-firestore');
 
 const sell = { side: 'SELL', entry: '3600', sl: '3610', tps: ['3590', '3580,5', ''] };
@@ -91,6 +91,21 @@ test('an order that waits can be cancelled, one that runs cannot', async () => {
   await journal.idle();
   const { body } = await journal.summary('2026-12-28');
   assert.match(body, /^Tổng 1 lệnh: 0 thắng, 1 thua\nKết quả: -100 pip\n\nLệnh 1 \(admin\) · SELL · ⚪ Đã hủy\nLệnh 2 \(admin\) · SELL · ❌ SL · -100 pip/);
+});
+
+test('a result belongs to its own order, also after a newer one was sent', async () => {
+  const { journal, said } = setup();
+  const buy = (entry, sl, tps, manual) => ({ side: 'BUY', entry, entryFar: entry, sl, tps, manual, pending: manual, fillFrom: 'above' });
+  await journal.add('post_a1', buy(3608.5, 3596.5, [3613.5, 3618.5, 3628.5], true), 'XAUUSD');
+  await journal.add('30m:buy:1798500000:2', buy(3612.5, 3601.2, [3622.5, 3632.5, 3642.5], false), 'XAUUSD');
+  for (const value of [3608.5, 3622.5]) journal.tick(value);
+  await journal.idle();
+  assert.deepEqual(said.map(([id, title]) => [title.slice(0, title.indexOf(' ·')), answeredOrderPost(resultPostId(id))]), [
+    ['🔔 LỆNH 1 BUY', 'post_a1'],
+    ['✅ LỆNH 1 BUY', 'post_a1'],
+    ['✅ LỆNH 2 BUY', orderPostId('30m:buy:1798500000:2')],
+  ]);
+  for (const id of [resultPostId('summary-2026-12-29'), 'post_a1', 'msg_a1', 'rt-30m-buy-1798500000']) assert.equal(answeredOrderPost(id), '');
 });
 
 test('a zone: filled at its first edge, or at once inside it', async () => {
