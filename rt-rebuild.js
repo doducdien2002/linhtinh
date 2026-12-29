@@ -1,8 +1,9 @@
 // "Dựng lại kho kèo" (admins): deletes the old orders from the signal box and
 // works out the automatic orders of yesterday and today again, with the rules of
 // today's code and real candles. Yesterday also gets its 23:00 summary. Admin
-// orders of both days stay as they are; both kinds are numbered together by the
-// time they were sent. Nothing goes to the phones.
+// orders of both days stay as they are, except those whose card an admin deleted:
+// they go for good. Both kinds are numbered together by the time they were sent.
+// Nothing goes to the phones.
 // Everything replaced or deleted is copied to the backup collection first.
 // Server only: listed in blockedFileNames of server.js.
 const { RT_FRAME, RT_FRAME_SECONDS, RT_TREND_SECONDS, createRtWatcher, decideRtOrder, rtOrderMessage, rtTrend } = require('./rt-alerts');
@@ -156,10 +157,12 @@ async function rebuildOrders({
     const oldOrders = await all(ordersName);
     const oldPosts = (await all(postsName)).filter((post) => post.kind === 'rt' || post.order);
 
-    // An admin's order of these days, or an older one that still runs, is kept.
+    // An admin's order of these days, or an older one that still runs, is kept
+    // while its card is there.
+    const cards = new Set(oldPosts.map((post) => post.id));
     const isRecent = (order) => days.includes(journal.orderDay(Date.parse(order.openedAt)));
-    const kept = new Set(oldOrders.filter((order) => order.manual && (isRecent(order) || !order.closed)).map((order) => order.id));
-    const manual = oldOrders.filter((order) => order.manual && isRecent(order));
+    const kept = new Set(oldOrders.filter((order) => order.manual && cards.has(order.id) && (isRecent(order) || !order.closed)).map((order) => order.id));
+    const manual = oldOrders.filter((order) => kept.has(order.id) && isRecent(order));
     const fresh = await replayDays({ days, h1, m30, m1: bars, manual, symbol, computeZones, computeTrend, dateKey });
 
     const writes = [];

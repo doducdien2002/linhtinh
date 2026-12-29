@@ -112,6 +112,16 @@ test('yesterday is worked out too, with its 23:00 summary as things were then', 
   await assert.rejects(run({ m1: two.slice(1) }), /Chưa lấy đủ nến/);
 });
 
+test('an admin order whose card was deleted goes for good', async () => {
+  const { db, journal, all, run } = await setup();
+  await db.collection('p').doc('post_a').delete();
+  assert.deepEqual(await run(), { day: '2026-12-29', removed: 5, orders: 2, manual: 0 });
+  assert.deepEqual(Object.values(await all('o')).map((order) => [order.number, order.manual]).sort(), [[1, false], [2, false]]);
+  assert.equal((await all('p'))['rtr-post_a-FILL'], undefined);
+  assert.doesNotMatch((await journal.summary('2026-12-29')).body, /admin/);
+  assert.ok(Object.values(await all('b')).some((item) => item.id === 'post_a')); // still in the backup
+});
+
 test('the other side is sent while an order is still running', async () => {
   const { all, run } = await setup();
   // Straight from the SELL zone down into the BUY zone: TP2, but not TP3 yet.

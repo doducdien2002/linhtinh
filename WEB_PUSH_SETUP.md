@@ -31,7 +31,7 @@ Nút **Hộp kèo** (chỉ VIP) mở khung chat có mọi lệnh RT M30 và tin 
 
 Admin bấm nút ba chấm rồi gạt **Mở chat cho thành viên** để thành viên VIP nhắn được (mặc định tắt). Tin của thành viên không báo về điện thoại; mỗi người gửi tối đa 8 tin một phút.
 
-Admin bấm nút ba chấm → **Xóa kèo cũ, dựng lại hôm qua và hôm nay** (bấm hai lần) để xóa mọi kèo cũ hơn và tính lại lệnh RT của hai ngày này từ nến thật theo luật hiện tại (`rt-rebuild.js`), kèm tổng kết 23:00 của hôm qua. Sau ngày nghỉ, hôm qua không có nến thì chỉ dựng hôm nay. Kèo admin của hai ngày và kèo admin cũ còn chạy được giữ; lệnh đánh số chung theo giờ gửi. Tin nhắn thường không bị xóa. Lệnh tính lại có chữ "tính lại", không báo về điện thoại. Bản cũ được chép sang `craziiOrderBackups` trước khi xóa.
+Admin bấm nút ba chấm → **Xóa kèo cũ, dựng lại hôm qua và hôm nay** (bấm hai lần) để xóa mọi kèo cũ hơn và tính lại lệnh RT của hai ngày này từ nến thật theo luật hiện tại (`rt-rebuild.js`), kèm tổng kết 23:00 của hôm qua. Sau ngày nghỉ, hôm qua không có nến thì chỉ dựng hôm nay. Kèo admin của hai ngày và kèo admin cũ còn chạy được giữ, trừ kèo admin đã xóa thẻ: nó bị bỏ hẳn, không còn trong số lệnh và tổng kết; lệnh đánh số chung theo giờ gửi. Tin nhắn thường không bị xóa. Lệnh tính lại có chữ "tính lại", không báo về điện thoại. Bản cũ được chép sang `craziiOrderBackups` trước khi xóa.
 
 Hiện 100 kèo và 100 tin thành viên mới nhất. Dữ liệu nằm trong Firestore: `craziiSignalFeed`, `craziiMemberChat` và ảnh ở `craziiSignalFeedImages`, `craziiMemberChatImages`.
 
