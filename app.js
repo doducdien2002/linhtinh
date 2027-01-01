@@ -30,8 +30,6 @@ const el = {
   chart: document.querySelector('#chart'),
   status: document.querySelector('#status'),
   symbol: document.querySelector('#symbolInput'),
-  source: document.querySelector('#sourceSelect'),
-  token: document.querySelector('#tokenInput'),
   opOffset: document.querySelector('#opOffsetInput'),
   resetOpOffset: document.querySelector('#resetOpOffsetButton'),
   interval: document.querySelector('#intervalSelect'),
@@ -73,22 +71,8 @@ const el = {
   accountName: document.querySelector('#accountName'),
   logout: document.querySelector('#logoutButton'),
   adminButton: document.querySelector('#adminButton'),
-  adminPanel: document.querySelector('#adminPanel'),
-  closeAdmin: document.querySelector('#closeAdminButton'),
-  createUserForm: document.querySelector('#createUserForm'),
-  newUsername: document.querySelector('#newUsername'),
-  newPassword: document.querySelector('#newPassword'),
-  newRole: document.querySelector('#newRole'),
-  adminError: document.querySelector('#adminError'),
-  adminUserList: document.querySelector('#adminUserList'),
   sessionKickNotice: document.querySelector('#sessionKickNotice'),
   kickLoginAgain: document.querySelector('#kickLoginAgainButton'),
-  adminTabUsers: document.querySelector('#adminTabUsers'),
-  adminTabDevices: document.querySelector('#adminTabDevices'),
-  adminUsersSection: document.querySelector('#adminUsersSection'),
-  adminDevicesSection: document.querySelector('#adminDevicesSection'),
-  adminDeviceError: document.querySelector('#adminDeviceError'),
-  adminDeviceList: document.querySelector('#adminDeviceList'),
 };
 
 // --- DEVICE-AWARE FETCH --------------------------------------------------
@@ -110,18 +94,8 @@ window.fetch = (input, init = {}) => {
 };
 // --------------------------------------------------------------------------
 
-const MARKET_SOURCE_DEFAULT_VERSION = 'tradingview-oanda-default-v1';
-if (window.localStorage.getItem('marketSourceDefaultVersion') !== MARKET_SOURCE_DEFAULT_VERSION) {
-  window.localStorage.setItem('marketSource', 'tradingview');
-  window.localStorage.setItem('marketSourceDefaultVersion', MARKET_SOURCE_DEFAULT_VERSION);
-}
-const savedSource = window.localStorage.getItem('marketSource');
-if (savedSource === 'twelvedata' || savedSource === 'tradingview') {
-  el.source.value = savedSource;
-} else {
-  window.localStorage.setItem('marketSource', 'twelvedata');
-}
-el.token.value = window.localStorage.getItem(sourceTokenKey(el.source.value)) || '';
+// Left by versions that had other price feeds (one is an API key).
+for (const key of ['marketSource', 'marketSourceDefaultVersion', 'twelveDataToken', 'tradingviewToken']) window.localStorage.removeItem(key);
 const savedOpOffset = window.localStorage.getItem('opOffset');
 if (savedOpOffset === '2.55') {
   window.localStorage.setItem('opOffset', '0');
@@ -179,19 +153,12 @@ let livePriceLine = null;
 let refreshTimer;
 let liveSocket;
 let socketHeartbeatTimer;
-let tickPollTimer;
 let fullRenderTimer;
 let liveRenderFrame = 0;
 let queuedLiveCandle = null;
 let queuedLivePrice = null;
 let lastFullRenderAt = 0;
 let lastLiveComputedCandleTime = null;
-let tickPollSource;
-let tickPollSymbol;
-let tickPollInterval;
-let tickPollLimit;
-let tickPollToken;
-let activeYahooSymbol = '';
 let currentCandles = [];
 let currentDailyCandles = [];
 let latestBlinkData = [];
@@ -213,9 +180,9 @@ let telegramSignalRestorePromise = null;
 // The signal panel starts hidden; the TIN HIỆU button opens it.
 let signalNoticeCollapsed = true;
 let signalNoticeDragState = null;
-let twelveDataStreamPollMs = 60_000;
-let twelveDataReconnectAttempts = 0;
-const MAX_RECONNECT_ATTEMPTS = 6;
+let reconnectTimer = 0;
+let reconnectAttempts = 0;
+let chartLoadId = 0; // a newer loadChart() makes the one before it stop
 const SIGNAL_NOTICE_POSITION_KEY = 'signalNoticePosition';
 function savedHiddenDefaultOn(key) {
   const saved = window.localStorage.getItem(key);
@@ -377,8 +344,7 @@ function nextCandleTime(time, interval) {
   return time + Math.floor((intervalMs[interval] || intervalMs['5m']) / 1000);
 }
 
-// Where a feed lacks a frame (TradingView's free feed has no 8h/12h, Yahoo no
-// 4h/8h/12h, TwelveData no 12h) it is built from smaller candles. Buckets start
+// TradingView's free feed has no 8h/12h: they are built from 4h candles. Buckets start
 // at the market's session open (gold: 22:00 UTC, 21:00 in US summer time), the
 // way TradingView cuts them, found from the last weekend gap in the data.
 function sessionOffsetSeconds(candles, stepSeconds) {
@@ -408,48 +374,6 @@ function aggregateCandles(candles, stepSeconds) {
   return out;
 }
 
-const yahooIntervalRange = {
-  '1m': '8d',
-  '5m': '60d',
-  '15m': '60d',
-  '30m': '60d',
-  '1h': '730d',
-  '4h': '730d',
-  '8h': '730d',
-  '12h': '730d',
-  '1d': '10y',
-  '1w': 'max',
-  '1mo': 'max',
-};
-
-// Yahoo interval names; the hour frames above 1h are built from 1h candles.
-const yahooIntervalName = { '1w': '1wk', '1mo': '1mo', '4h': '1h', '8h': '1h', '12h': '1h' };
-
-const twelveDataInterval = {
-  '1m': '1min',
-  '5m': '5min',
-  '15m': '15min',
-  '30m': '30min',
-  '1h': '1h',
-  '4h': '4h',
-  '8h': '8h',
-  '12h': '4h', // no native 12h: three 4h candles are merged
-  '1d': '1day',
-  '1w': '1week',
-  '1mo': '1month',
-};
-
-const fallbackPollMs = {
-  yahoo: {
-    default: 700,
-  },
-  binance: {
-    default: 300,
-  },
-  twelvedata: {
-    default: 1_000,
-  },
-};
 const dailyRefreshMinMs = 15 * 60_000;
 
 const BEARISHNESS_SCALE = {
@@ -483,23 +407,6 @@ function fixedAutoscale(minValue, maxValue, margins = { above: 6, below: 4 }) {
     priceRange: { minValue, maxValue },
     margins,
   });
-}
-
-function toPositiveNumber(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const number = Number(value);
-  return Number.isFinite(number) && number > 0 ? number : null;
-}
-
-function providerError(provider, message) {
-  const error = new Error(message);
-  error.provider = provider;
-  return error;
-}
-
-function sourceTokenKey(source) {
-  if (source === 'twelvedata') return 'twelveDataToken';
-  return `${source}Token`;
 }
 
 function getDeviceId() {
@@ -942,9 +849,7 @@ function stopAuthHeartbeat() {
 function stopMarketRuntime() {
   closeLiveSocket();
   window.clearInterval(refreshTimer);
-  window.clearTimeout(tickPollTimer);
   window.clearTimeout(fullRenderTimer);
-  tickPollTimer = null;
 }
 
 function clearAuthSession() {
@@ -997,8 +902,27 @@ function handleAuthError(error) {
     showKickNotice(error.message);
     return true;
   }
+  if (error.reason === 'mt5_required') {
+    askMt5Id(authState.sessionId);
+    return true;
+  }
   showLogin(error.message || 'Phiên đăng nhập không hợp lệ.');
   return true;
+}
+
+// The account is locked, or new: the "ID MT5" dialog opens it (mt5-gate.js).
+// `sessionId` is the ended session the server lets it use for that.
+const MT5_GATE_KEY = 'craziiMt5Gate';
+
+function askMt5Id(sessionId) {
+  clearAuthSession();
+  // mt5-gate.js reads this when it loads, in case it has not yet.
+  window.localStorage.setItem(MT5_GATE_KEY, sessionId);
+  el.loginForm?.reset();
+  el.authScreen?.classList.add('hidden');
+  syncAuthUi();
+  reloadChartIfTierChanged();
+  window.openMt5Gate?.(sessionId);
 }
 
 async function checkAuthSession() {
@@ -1112,7 +1036,7 @@ function setAuthMode(mode) {
   if (title) title.textContent = registering ? 'Tạo tài khoản' : 'Chào mừng trở lại';
   if (subtitle) {
     subtitle.textContent = registering
-      ? 'Điền vài thông tin, admin duyệt xong là dùng được.'
+      ? 'Điền vài thông tin, nhập ID MT5 là dùng được ngay.'
       : 'Đăng nhập để xem lệnh, công cụ và bài học của bạn.';
   }
   el.loginButton.textContent = registering ? 'Tạo tài khoản' : 'Đăng nhập';
@@ -1138,13 +1062,10 @@ async function register() {
     password,
     displayName: document.querySelector('#registerDisplayName')?.value.trim() || '',
     contact: document.querySelector('#registerContact')?.value.trim() || '',
+    deviceId: getDeviceId(),
+    deviceName: getDeviceName(),
   });
-  el.loginPassword.value = '';
-  const password2Input = document.querySelector('#registerPassword2');
-  if (password2Input) password2Input.value = '';
-  setAuthMode('login');
-  el.loginUsername.value = username;
-  setLoginInfo(data.message || 'Đã đăng ký, chờ admin duyệt.');
+  enterApp(data);
 }
 
 async function loginWithGoogle(credential) {
@@ -1160,7 +1081,7 @@ async function loginWithGoogle(credential) {
     enterApp(data);
   } catch (error) {
     setLoginInfo('');
-    if (error.reason === 'pending_approval') setLoginInfo(error.message);
+    if (error.data?.sessionId) askMt5Id(error.data.sessionId);
     else el.loginError.textContent = error.message;
   }
 }
@@ -1215,197 +1136,6 @@ document.querySelectorAll('[data-auth-mode]').forEach((button) => {
   button.addEventListener('click', () => setAuthMode(button.dataset.authMode));
 });
 
-function formatAuthTime(value) {
-  if (!value) return '--';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '--';
-  return date.toLocaleString('vi-VN');
-}
-
-async function loadAdminPanel() {
-  if (!authState.sessionId) return;
-  el.adminError.textContent = '';
-  try {
-    const data = await authPost('/api/auth/admin/list', { sessionId: authState.sessionId });
-    renderAdminUsers(data.users || []);
-  } catch (error) {
-    el.adminError.textContent = error.message;
-  }
-}
-
-function renderAdminPending(users) {
-  const box = document.querySelector('#adminPendingBox');
-  const list = document.querySelector('#adminPendingList');
-  if (!box || !list) return;
-  const pending = users.filter((user) => user.status === 'pending');
-  box.classList.toggle('hidden', pending.length === 0);
-  document.querySelector('#adminPendingCount').textContent = String(pending.length);
-  list.innerHTML = pending.map((user) => `
-    <div class="admin-pending-row">
-      <div>
-        <strong>${escapeHtml(user.email || user.username)}</strong>
-        <span>${user.provider === 'google' ? 'Google' : 'Mật khẩu'} · ${escapeHtml(user.displayName || user.username)}${user.contact ? ` · ${escapeHtml(user.contact)}` : ''}</span>
-        <small>Đăng ký ${formatAuthTime(user.createdAt)}${user.signupIp ? ` · IP ${escapeHtml(user.signupIp)}` : ''}</small>
-      </div>
-      <div class="admin-user-actions">
-        <button type="button" class="approve" data-admin-action="approve" data-user-id="${user.id}">Duyệt</button>
-        <button type="button" class="danger" data-admin-action="reject" data-user-id="${user.id}">Từ chối</button>
-      </div>
-    </div>`).join('');
-}
-
-function renderAdminUsers(users) {
-  if (!el.adminUserList) return;
-  renderAdminPending(users);
-  users = users.filter((user) => user.status !== 'pending');
-  el.adminUserList.innerHTML = users.map((user) => {
-    const online = Boolean(user.activeSessionId);
-    const enabledLabel = user.status === 'rejected' ? 'Đã từ chối' : user.enabled ? 'Đang mở' : 'Đang khóa';
-    const who = user.email ? ` · ${escapeHtml(user.email)}` : '';
-    const roleLabel = user.role === 'admin' ? 'Admin' : 'User';
-    const vipLabel = user.vip ? ' · ⭐ VIP' : ' · Thường';
-    const courseLabel = user.courseGranted && !user.vip ? ' · 📚 Khóa học' : '';
-    const actionLabel = user.enabled ? 'Khóa' : 'Mở';
-    return `
-      <div class="admin-user-row">
-        <div class="admin-user-status ${online ? 'online' : ''}">
-          <strong>${escapeHtml(user.username)}</strong>
-          <span>${roleLabel} - ${enabledLabel}${vipLabel}${courseLabel}${who}</span>
-        </div>
-        <div>
-          <span>${online ? escapeHtml(user.activeDeviceName || 'Đang online') : 'Chưa đăng nhập'}</span>
-          <small>${escapeHtml(user.activeIp || '--')}</small>
-        </div>
-        <div>
-          <span>Lần cuối</span>
-          <small>${formatAuthTime(user.activeAt)}</small>
-        </div>
-        <div class="admin-user-actions">
-          <button type="button" data-admin-action="password" data-user-id="${user.id}">Mật khẩu</button>
-          <button type="button" data-admin-action="kick" data-user-id="${user.id}" class="danger" ${online ? '' : 'disabled'}>Kick</button>
-          ${user.status === 'rejected'
-            ? `<button type="button" class="approve" data-admin-action="approve" data-user-id="${user.id}">Duyệt</button>`
-            : `<button type="button" data-admin-action="toggle" data-user-id="${user.id}" data-enabled="${user.enabled ? '0' : '1'}">${actionLabel}</button>`}
-          ${user.role === 'admin' ? '' : `<button type="button" class="${user.vipGranted ? 'vip-on' : 'approve'}" data-admin-action="vip" data-user-id="${user.id}" data-enabled="${user.vipGranted ? '0' : '1'}">${user.vipGranted ? 'Thu VIP' : 'Cấp VIP'}</button>`}
-          ${user.role === 'admin' || user.vipGranted ? '' : `<button type="button" class="${user.courseGranted ? '' : 'approve'}" data-admin-action="course" data-user-id="${user.id}" data-enabled="${user.courseGranted ? '0' : '1'}">${user.courseGranted ? 'Thu khóa học' : 'Cấp khóa học'}</button>`}
-          ${user.role === 'admin' ? '' : `<button type="button" class="danger" data-admin-action="delete" data-user-id="${user.id}">Xóa</button>`}
-        </div>
-      </div>
-    `;
-  }).join('');
-}
-
-function escapeHtml(value) {
-  return String(value ?? '').replace(/[&<>"']/g, (char) => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;',
-  }[char]));
-}
-
-async function adminPost(path, payload = {}, reloadFn = loadAdminPanel, errorEl = el.adminError) {
-  errorEl.textContent = '';
-  try {
-    await authPost(path, { ...payload, sessionId: authState.sessionId });
-    await reloadFn();
-  } catch (error) {
-    if (error.status === 409 || error.status === 401) {
-      handleAuthError(error);
-      return;
-    }
-    errorEl.textContent = error.message;
-  }
-}
-
-// --- DEVICE MANAGEMENT (admin panel) --------------------------------------
-function setAdminTab(tab) {
-  const showUsers = tab === 'users';
-  el.adminTabUsers?.classList.toggle('admin-tab-active', showUsers);
-  el.adminTabDevices?.classList.toggle('admin-tab-active', !showUsers);
-  el.adminUsersSection?.classList.toggle('hidden', !showUsers);
-  el.adminDevicesSection?.classList.toggle('hidden', showUsers);
-  if (showUsers) {
-    loadAdminPanel();
-  } else {
-    loadAdminDevices();
-  }
-}
-
-async function loadAdminDevices() {
-  if (!authState.sessionId || !el.adminDeviceList) return;
-  el.adminDeviceError.textContent = '';
-  try {
-    const data = await authPost('/api/auth/admin/list-devices', { sessionId: authState.sessionId });
-    renderAdminDevices(data.devices || [], data.currentDeviceId || '');
-  } catch (error) {
-    el.adminDeviceError.textContent = error.message;
-  }
-}
-
-function renderAdminDevices(devices, currentDeviceId) {
-  if (!el.adminDeviceList) return;
-  if (!devices.length) {
-    el.adminDeviceList.innerHTML = '<div class="admin-device-row">Chưa có thiết bị nào truy cập.</div>';
-    return;
-  }
-
-  el.adminDeviceList.innerHTML = devices.map((device) => {
-    const isCurrent = device.id === currentDeviceId;
-    const name = device.deviceName || 'Thiết bị chưa đặt tên';
-    return `
-      <div class="admin-device-row ${device.blocked ? 'blocked' : ''}">
-        <div class="admin-device-info">
-          <strong>${escapeHtml(name)}${isCurrent ? ' (thiết bị này)' : ''}</strong>
-          <div class="admin-device-note">
-            <input type="text" value="${escapeHtml(device.note || '')}" maxlength="240" placeholder="Ghi chú: máy nhà, VPS, điện thoại..." data-device-note />
-            <button type="button" data-device-action="note" data-device-id="${escapeHtml(device.id)}">Lưu</button>
-          </div>
-          <small>${escapeHtml(device.lastIp || '--')} · ${escapeHtml(device.lastUserAgent || '--')}</small>
-          <small>Lần cuối: ${formatAuthTime(device.lastSeenAt)} · ${Number(device.requestCount || 0)} request</small>
-        </div>
-        <div class="admin-device-actions">
-          ${device.blocked
-            ? `<button type="button" data-device-action="unblock" data-device-id="${escapeHtml(device.id)}">Bỏ chặn</button>`
-            : `<button type="button" data-device-action="block" data-device-id="${escapeHtml(device.id)}" class="danger">Chặn</button>`}
-          <button type="button" data-device-action="delete" data-device-id="${escapeHtml(device.id)}" class="danger">Xóa</button>
-        </div>
-      </div>
-    `;
-  }).join('');
-}
-
-el.adminTabUsers?.addEventListener('click', () => setAdminTab('users'));
-el.adminTabDevices?.addEventListener('click', () => setAdminTab('devices'));
-
-el.adminDeviceList?.addEventListener('click', async (event) => {
-  const button = event.target.closest('button[data-device-action]');
-  if (!button) return;
-  const deviceId = button.dataset.deviceId;
-  const action = button.dataset.deviceAction;
-
-  if (action === 'block') {
-    await adminPost('/api/auth/admin/block-device', { deviceId }, loadAdminDevices, el.adminDeviceError);
-    return;
-  }
-  if (action === 'unblock') {
-    await adminPost('/api/auth/admin/unblock-device', { deviceId }, loadAdminDevices, el.adminDeviceError);
-    return;
-  }
-  if (action === 'delete') {
-    if (!window.confirm('Xóa thiết bị này khỏi danh sách?')) return;
-    await adminPost('/api/auth/admin/delete-device', { deviceId }, loadAdminDevices, el.adminDeviceError);
-    return;
-  }
-  if (action === 'note') {
-    const row = button.closest('.admin-device-row');
-    const note = row?.querySelector('[data-device-note]')?.value || '';
-    await adminPost('/api/auth/admin/set-device-note', { deviceId, note }, loadAdminDevices, el.adminDeviceError);
-  }
-});
-// --------------------------------------------------------------------------
-
 initAuthOptions();
 
 async function bootApp() {
@@ -1417,37 +1147,6 @@ async function bootApp() {
   syncAuthUi();
   await loadChart();
   if (isVipUser()) restoreTelegramSignalStatesFromFirebase();
-}
-
-function isTwelveDataLimitError(error) {
-  const message = String(error?.message || '').toLowerCase();
-  return error?.provider === 'twelvedata'
-    || message.includes('twelvedata')
-    || message.includes('api credits')
-    || message.includes('credit')
-    || message.includes('limit')
-    || message.includes('quota')
-    || message.includes('429');
-}
-
-function parseYahooBar(time, quote, index) {
-  const open = toPositiveNumber(quote.open?.[index]);
-  const high = toPositiveNumber(quote.high?.[index]);
-  const low = toPositiveNumber(quote.low?.[index]);
-  const close = toPositiveNumber(quote.close?.[index]);
-
-  if (open === null || high === null || low === null || close === null) {
-    return null;
-  }
-
-  return {
-    time,
-    open,
-    high,
-    low,
-    close,
-    volume: Math.max(Number(quote.volume?.[index]) || 1, 1),
-  };
 }
 
 function localDayKey(timestampSeconds) {
@@ -1478,212 +1177,6 @@ function previousChartDayOpen(candles, currentDay) {
   return previousOpen;
 }
 
-async function fetchBinanceKlines(symbol, interval, limit) {
-  const params = new URLSearchParams({ symbol, interval: interval === '1mo' ? '1M' : interval, limit: String(limit) });
-  const response = await fetch(`/api/binance/klines?${params}`);
-  if (!response.ok) {
-    throw new Error(`Binance tráº£ lá»—i ${response.status}. HÃ£y kiá»ƒm tra symbol hoáº·c máº¡ng.`);
-  }
-  const rows = await response.json();
-  return rows.map((row) => ({
-    time: Math.floor(row[0] / 1000),
-    open: Number(row[1]),
-    high: Number(row[2]),
-    low: Number(row[3]),
-    close: Number(row[4]),
-    volume: Number(row[5]),
-  }));
-}
-
-async function fetchDaily(symbol) {
-  const params = new URLSearchParams({ symbol, interval: '1d', limit: '260' });
-  const response = await fetch(`/api/binance/klines?${params}`);
-  if (!response.ok) throw new Error(`KhÃ´ng táº£i Ä‘Æ°á»£c daily data ${response.status}.`);
-  const rows = await response.json();
-  return rows.map((row) => ({
-    time: Math.floor(row[0] / 1000),
-    open: Number(row[1]),
-    high: Number(row[2]),
-    low: Number(row[3]),
-    close: Number(row[4]),
-    volume: Number(row[5]),
-  }));
-}
-
-async function fetchTickerPrice(symbol) {
-  const params = new URLSearchParams({ symbol });
-  const response = await fetch(`/api/binance/ticker?${params}`);
-  if (!response.ok) throw new Error(`KhÃ´ng táº£i Ä‘Æ°á»£c ticker ${response.status}.`);
-  const row = await response.json();
-  return Number(row.price);
-}
-
-function toYahooSymbol(symbol) {
-  return getYahooSymbols(symbol)[0];
-}
-
-function getYahooSymbols(symbol) {
-  const normalized = symbol.trim().toUpperCase().replace('/', '');
-  if (normalized === 'XAUUSD') return ['XAUUSD=X'];
-  if (normalized === 'GOLD' || normalized === 'GC') return ['GC=F'];
-  if (normalized === 'XAGUSD' || normalized === 'SILVER') return ['XAGUSD=X'];
-  return [symbol.trim().toUpperCase()];
-}
-
-async function fetchYahooResult(yahooSymbol, params, label) {
-  const response = await fetch(`/api/yahoo/chart?symbol=${encodeURIComponent(yahooSymbol)}&${params}`);
-  if (!response.ok) throw new Error(`Yahoo ${label} ${yahooSymbol} returned ${response.status}.`);
-
-  const json = await response.json();
-  const result = json.chart?.result?.[0];
-  const quote = result?.indicators?.quote?.[0];
-  if (!result?.timestamp || !quote) throw new Error(`Yahoo ${label} ${yahooSymbol} has no data.`);
-  return { result, quote };
-}
-
-function toTwelveDataSymbol(symbol) {
-  const normalized = symbol.trim().toUpperCase().replace('/', '').replace('_', '');
-  if (normalized === 'XAUUSD' || normalized === 'GOLD') return 'XAU/USD';
-  if (normalized === 'XAGUSD' || normalized === 'SILVER') return 'XAG/USD';
-  if (normalized.endsWith('USDT')) return `${normalized.slice(0, -4)}/USD`;
-  return symbol.trim().toUpperCase();
-}
-
-async function fetchYahooChart(symbol, interval, limit) {
-  const params = new URLSearchParams({
-    range: yahooIntervalRange[interval] || '5d',
-    interval: yahooIntervalName[interval] || interval,
-    includePrePost: 'true',
-    t: String(Date.now()),
-  });
-  const errors = [];
-
-  for (const yahooSymbol of getYahooSymbols(symbol)) {
-    try {
-      const { result, quote } = await fetchYahooResult(yahooSymbol, params, 'chart');
-      let candles = result.timestamp
-        .map((time, index) => parseYahooBar(time, quote, index))
-        .filter(Boolean);
-      if (yahooIntervalName[interval] === '1h' && interval !== '1h') {
-        candles = aggregateCandles(candles, Math.floor(intervalMs[interval] / 1000));
-      }
-      candles = candles.slice(-limit);
-      if (candles.length) return candles;
-      errors.push(`${yahooSymbol}: empty candles`);
-    } catch (error) {
-      errors.push(error.message);
-    }
-  }
-
-  throw new Error(`Yahoo khong tra du lieu chart (${errors.join('; ')})`);
-}
-
-async function fetchYahooDaily(symbol) {
-  const params = new URLSearchParams({ range: '2y', interval: '1d' });
-  const errors = [];
-
-  for (const yahooSymbol of getYahooSymbols(symbol)) {
-    try {
-      const { result, quote } = await fetchYahooResult(yahooSymbol, params, 'daily');
-      const candles = result.timestamp
-        .map((time, index) => parseYahooBar(time, quote, index))
-        .filter(Boolean);
-      if (candles.length) return candles;
-      errors.push(`${yahooSymbol}: empty candles`);
-    } catch (error) {
-      errors.push(error.message);
-    }
-  }
-
-  throw new Error(`Yahoo khong tra du lieu daily (${errors.join('; ')})`);
-}
-
-async function fetchYahooMetaPrice(symbol) {
-  const params = new URLSearchParams({
-    range: '1d',
-    interval: '1m',
-    includePrePost: 'true',
-    t: String(Date.now()),
-  });
-  const errors = [];
-
-  for (const yahooSymbol of getYahooSymbols(symbol)) {
-    try {
-      const { result, quote } = await fetchYahooResult(yahooSymbol, params, 'price');
-      const metaPrice = toPositiveNumber(result?.meta?.regularMarketPrice);
-      if (metaPrice !== null) return metaPrice;
-
-      const timestamps = result?.timestamp || [];
-      for (let index = timestamps.length - 1; index >= 0; index -= 1) {
-        const close = toPositiveNumber(quote?.close?.[index]);
-        if (close !== null) return close;
-      }
-      errors.push(`${yahooSymbol}: no valid price`);
-    } catch (error) {
-      errors.push(error.message);
-    }
-  }
-
-  throw new Error(`Yahoo has no valid XAU price (${errors.join('; ')})`);
-}
-
-async function fetchYahooLastPrice(symbol) {
-  const candles = await fetchYahooChart(symbol, '1m', 1);
-  const last = candles.at(-1);
-  if (!last) throw new Error('Yahoo chÆ°a cÃ³ tick XAU.');
-  return last.close;
-}
-
-function parseTwelveDataValues(data) {
-  if (data.status === 'error') {
-    throw providerError('twelvedata', data.message || 'TwelveData error.');
-  }
-  if (!Array.isArray(data.values)) {
-    throw providerError('twelvedata', 'TwelveData khong tra du lieu nen.');
-  }
-
-  return data.values
-    .map((row) => ({
-      time: Math.floor(new Date(`${String(row.datetime).replace(' ', 'T')}Z`).getTime() / 1000),
-      open: Number(row.open),
-      high: Number(row.high),
-      low: Number(row.low),
-      close: Number(row.close),
-      volume: Math.max(Number(row.volume) || 1, 1),
-    }))
-    .filter((row) => Number.isFinite(row.time) && Number.isFinite(row.close))
-    .sort((a, b) => a.time - b.time);
-}
-
-async function fetchTwelveDataCandles(symbol, interval, limit, token) {
-  const params = new URLSearchParams({
-    symbol: toTwelveDataSymbol(symbol),
-    interval: twelveDataInterval[interval] || '5min',
-    outputsize: String(interval === '12h' ? Math.min(limit * 3, 5000) : limit),
-    timezone: 'UTC',
-    order: 'ASC',
-  });
-  if (token) params.set('apikey', token);
-  const response = await fetch(`/api/twelvedata/time_series?${params}`);
-  if (!response.ok) throw providerError('twelvedata', `TwelveData candle returned ${response.status}.`);
-  const rows = parseTwelveDataValues(await response.json());
-  return (interval === '12h' ? aggregateCandles(rows, 43_200) : rows).slice(-limit);
-}
-
-async function fetchTwelveDataDaily(symbol, token) {
-  const params = new URLSearchParams({
-    symbol: toTwelveDataSymbol(symbol),
-    interval: '1day',
-    outputsize: '260',
-    timezone: 'UTC',
-    order: 'ASC',
-  });
-  if (token) params.set('apikey', token);
-  const response = await fetch(`/api/twelvedata/time_series?${params}`);
-  if (!response.ok) throw providerError('twelvedata', `TwelveData daily returned ${response.status}.`);
-  return parseTwelveDataValues(await response.json());
-}
-
 // TradingView's free feed does not serve 8h / 12h: built from 4h candles.
 const tradingViewBuiltFrames = { '8h': 2, '12h': 3 };
 
@@ -1694,7 +1187,7 @@ async function fetchTradingViewCandles(symbol, interval, limit) {
     return aggregateCandles(base, Math.floor(intervalMs[interval] / 1000)).slice(-limit);
   }
   const params = new URLSearchParams({ symbol, interval, limit: String(limit) });
-  const response = await fetch(`/api/tradingview/history?${params}`);
+  const response = await fetch(`/api/tradingview/history?${params}`, { signal: AbortSignal.timeout(30000) });
   if (!response.ok) throw new Error(`TradingView history returned ${response.status}.`);
   const data = await response.json();
   if (data.s !== 'ok' || !Array.isArray(data.candles)) {
@@ -1703,40 +1196,9 @@ async function fetchTradingViewCandles(symbol, interval, limit) {
   return data.candles;
 }
 
-async function fetchMarketCandles(source, symbol, interval, limit, token) {
-  if (source === 'binance') return fetchBinanceKlines(symbol, interval, limit);
-  if (source === 'tradingview') return fetchTradingViewCandles(symbol, interval, limit);
-  if (source === 'twelvedata') return fetchTwelveDataCandles(symbol, interval, limit, token);
-  return fetchYahooChart(symbol, interval, limit);
-}
-
-async function fetchMarketDaily(source, symbol, token) {
-  if (source === 'binance') return fetchDaily(symbol);
-  if (source === 'tradingview') return fetchTradingViewCandles(symbol, '1d', 260);
-  if (source === 'twelvedata') return fetchTwelveDataDaily(symbol, token);
-  return fetchYahooDaily(symbol);
-}
-
-async function fetchTwelveDataPrice(symbol, token) {
-  const params = new URLSearchParams({
-    symbol: toTwelveDataSymbol(symbol),
-    _: String(Date.now()),   // ← chống cache
-  });
-  if (token) params.set('apikey', token);
-  const response = await fetch(`/api/twelvedata/price?${params}`, { cache: 'no-store' });
-  if (!response.ok) throw providerError('twelvedata', `TwelveData price returned ${response.status}.`);
-
-  const data = await response.json();
-  if (data.status === 'error') throw providerError('twelvedata', data.message || 'TwelveData price error.');
-  const price = toPositiveNumber(data.price);
-  if (price !== null) return price;
-  throw providerError('twelvedata', 'TwelveData price has no valid price.');
-}
-
-async function fetchMarketPrice(source, symbol, token = '') {
-  if (source === 'binance') return fetchTickerPrice(symbol);
-  if (source === 'twelvedata') return fetchTwelveDataPrice(symbol, token);
-  return fetchYahooMetaPrice(symbol);
+// The chart's candles and the daily ones for its levels.
+function fetchChartCandles(symbol, interval, limit) {
+  return Promise.all([fetchTradingViewCandles(symbol, interval, limit), fetchTradingViewCandles(symbol, '1d', 260)]);
 }
 
 function makePriceLine(series, price, color, title, lineStyle = LightweightCharts.LineStyle.Solid, lineWidth = 1, axisLabelVisible = true) {
@@ -1905,7 +1367,6 @@ function renderPlainChart(candles, shouldFit = false) {
   trendLayer?.setData(null);
   smcLayer?.setData(null);
   if (shouldFit) chart.timeScale().fitContent();
-  el.status.textContent = '';
   window.CraziiAlerts?.redraw();
   window.requestAnimationFrame(positionVipPaneLock);
 }
@@ -2968,11 +2429,10 @@ function initSignalNoticeDrag() {
 }
 
 function closeLiveSocket() {
-  window.clearTimeout(tickPollTimer);
+  window.clearTimeout(reconnectTimer);
   window.clearTimeout(fullRenderTimer);
   window.clearInterval(socketHeartbeatTimer);
   window.cancelAnimationFrame(liveRenderFrame);
-  tickPollTimer = null;
   fullRenderTimer = null;
   socketHeartbeatTimer = null;
   liveRenderFrame = 0;
@@ -2987,28 +2447,6 @@ function closeLiveSocket() {
   liveSocket.onclose = null;
   liveSocket.close();
   liveSocket = null;
-}
-
-function updateLastCandle(kline, limit) {
-  const liveCandle = {
-    time: Math.floor(kline.t / 1000),
-    open: Number(kline.o),
-    high: Number(kline.h),
-    low: Number(kline.l),
-    close: Number(kline.c),
-    volume: Number(kline.v),
-  };
-
-  const lastIndex = currentCandles.length - 1;
-  if (lastIndex >= 0 && currentCandles[lastIndex].time === liveCandle.time) {
-    currentCandles[lastIndex] = liveCandle;
-  } else if (lastIndex < 0 || liveCandle.time > currentCandles[lastIndex].time) {
-    currentCandles.push(liveCandle);
-    currentCandles = currentCandles.slice(-limit);
-  }
-
-  window.CraziiAlerts?.onPrice(liveCandle.close);
-  return liveCandle;
 }
 
 function updateLivePriceLine(price) {
@@ -3154,200 +2592,17 @@ function updateCurrentPrice(price, interval, limit, tickTime = Math.floor(Date.n
   return currentCandles[lastIndex];
 }
 
-function startTickerFallback(source, symbol, interval, limit, token = '') {
-  window.clearTimeout(tickPollTimer);
-  tickPollSource = source;
-  tickPollSymbol = symbol;
-  tickPollInterval = interval;
-  tickPollLimit = limit;
-  tickPollToken = token;
-  const pollMs = fallbackPollMs[source]?.[interval] || fallbackPollMs[source]?.default || 350;
-
-  const poll = async () => {
-    const startedAt = Date.now(); // <-- THÊM DÒNG NÀY
-    try {
-      const price = await fetchMarketPrice(source, symbol, token);
-      const candle = updateCurrentPrice(price, interval, limit);
-      if (candle) renderLiveCandle(candle, price);
-      maybeRefreshComputed(source === 'yahoo' ? 4000 : 2500);
-      const realtimeHint = source === 'yahoo' ? 'YAHOO SPOT, delayed feed' : `${source.toUpperCase()} LIVE`;
-      el.status.textContent = `${symbol} ${realtimeHint} ${formatPrice(price)} ${new Date().toLocaleTimeString()}`;
-    } catch (error) {
-      console.error(error);
-    } finally {
-      tickPollTimer = window.setTimeout(poll, Math.max(150, pollMs - (Date.now() - startedAt)));
-    }
-  };
-
-  poll();
+// TradingView is the only feed: when it is lost, try again until it is back,
+// 2 s later at first, then up to 30 s.
+function retryTradingView(run) {
+  const delay = Math.min(2000 * 2 ** reconnectAttempts, 30000);
+  reconnectAttempts += 1;
+  el.status.textContent = `Mất kết nối TradingView, đang thử lại sau ${Math.round(delay / 1000)} giây…`;
+  window.clearTimeout(reconnectTimer);
+  reconnectTimer = window.setTimeout(run, delay);
 }
 
-function fallbackToYahoo(sourceName, symbol, interval, limit, reason = '') {
-  closeLiveSocket();
-  const detail = reason ? ` (${reason})` : '';
-  el.status.textContent = `${sourceName} loi${detail}, dang chay Yahoo du phong`;
-  startTickerFallback('yahoo', symbol, interval, limit, '');
-}
-
-function startTwelveDataStream(symbol, interval, limit, token) {
-  // A Twelve Data API key can use the provider's push feed directly. The old
-  // local proxy remains the fallback for deployments that keep the key server-side.
-  if (token) {
-    startTwelveDataDirectStream(symbol, interval, limit, token);
-    return;
-  }
-
-  startTwelveDataProxyStream(symbol, interval, limit, token);
-}
-
-function startTwelveDataDirectStream(symbol, interval, limit, token) {
-  closeLiveSocket();
-  liveSocket = new WebSocket(`wss://ws.twelvedata.com/v1/quotes/price?apikey=${encodeURIComponent(token)}`);
-
-  liveSocket.onopen = () => {
-    twelveDataReconnectAttempts = 0;
-    liveSocket.send(JSON.stringify({
-      action: 'subscribe',
-      params: { symbols: toTwelveDataSymbol(symbol) },
-    }));
-    socketHeartbeatTimer = window.setInterval(() => {
-      if (liveSocket?.readyState === WebSocket.OPEN) {
-        liveSocket.send(JSON.stringify({ action: 'heartbeat' }));
-      }
-    }, 15000);
-    el.status.textContent = `${symbol} ${interval} TWELVEDATA WS dang ket noi`;
-  };
-
-  liveSocket.onmessage = (event) => {
-    const message = JSON.parse(event.data);
-    if (message.event === 'subscribe-status' || message.type === 'subscribe-status') {
-      el.status.textContent = `${symbol} ${interval} TWELVEDATA WS LIVE`;
-      return;
-    }
-    if (message.event === 'heartbeat' || message.type === 'heartbeat') return;
-    if (message.event === 'error' || message.type === 'error') {
-      el.status.textContent = `${symbol} TwelveData WS loi: ${message.message || message.error || 'stream error'}`;
-      return;
-    }
-
-    const price = Number(message.price ?? message.p ?? message.value);
-    if (!Number.isFinite(price)) return;
-
-    const rawTimestamp = Number(message.timestamp || message.ts || Date.now());
-    const timestampMs = rawTimestamp > 0 && rawTimestamp < 1e12 ? rawTimestamp * 1000 : rawTimestamp;
-    const candle = updateCurrentPrice(price, interval, limit, Math.floor(timestampMs / 1000));
-    if (candle) renderLiveCandle(candle, price);
-    maybeRefreshComputed(1800);
-    el.status.textContent = `${symbol} ${interval} TWELVEDATA WS LIVE ${formatPrice(price)} ${new Date(timestampMs).toLocaleTimeString()}`;
-  };
-
-  liveSocket.onerror = () => {
-    el.status.textContent = `${symbol} TwelveData WS loi, dang thu ket noi lai...`;
-  };
-
-  liveSocket.onclose = () => {
-    window.clearInterval(socketHeartbeatTimer);
-    socketHeartbeatTimer = null;
-    liveSocket = null;
-
-    if (twelveDataReconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-      const delay = Math.min(2000 * 2 ** twelveDataReconnectAttempts, 30000);
-      twelveDataReconnectAttempts += 1;
-      el.status.textContent = `${symbol} TwelveData WS mat ket noi, thu lai sau ${Math.round(delay / 1000)}s...`;
-      window.setTimeout(() => {
-        if (el.source.value === 'twelvedata') {
-          startTwelveDataDirectStream(symbol, interval, limit, token);
-        }
-      }, delay);
-    } else {
-      startTwelveDataProxyStream(symbol, interval, limit, token);
-    }
-  };
-}
-
-function startTwelveDataProxyStream(symbol, interval, limit, token) {
-  closeLiveSocket();
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const params = new URLSearchParams({
-    symbol,
-    deviceId: getDeviceId(),
-    deviceName: getDeviceName(),
-    sessionId: authState.sessionId,
-  });
-  if (token) params.set('apikey', token);
-  liveSocket = new WebSocket(`${protocol}//${window.location.host}/api/ws/price?${params}`);
-
-  liveSocket.onopen = () => {
-    twelveDataReconnectAttempts = 0;
-    socketHeartbeatTimer = window.setInterval(() => {
-      if (liveSocket?.readyState === WebSocket.OPEN) liveSocket.send('ping');
-    }, 15000);
-    el.status.textContent = `${symbol} ${interval} PROXY dang ket noi`;
-  };
-
-  liveSocket.onmessage = (event) => {
-    const message = JSON.parse(event.data);
-    if (message.type === 'ready') {
-      twelveDataStreamPollMs = Number(message.intervalMs) || twelveDataStreamPollMs;
-      el.status.textContent = `${symbol} proxy ${Math.round(twelveDataStreamPollMs / 1000)}s da ket noi`;
-      return;
-    }
-    if (message.type === 'error') {
-      el.status.textContent = `${symbol} proxy loi: ${message.error || 'stream error'}`;
-      return;
-    }
-    const price = Number(message.price ?? message.p ?? message.value);
-    if (!Number.isFinite(price)) return;
-    const timestampMs = Number(message.timestamp || Date.now());
-    const candle = updateCurrentPrice(price, interval, limit, Math.floor(timestampMs / 1000));
-    if (candle) renderLiveCandle(candle, price);
-    maybeRefreshComputed(1000);
-    el.status.textContent = `${symbol} PROXY ${Math.round(twelveDataStreamPollMs / 1000)}S ${formatPrice(price)} ${new Date(timestampMs).toLocaleTimeString()}`;
-  };
-
-  liveSocket.onerror = () => {
-    el.status.textContent = `${symbol} proxy loi, dang thu ket noi lai...`;
-  };
-
-  liveSocket.onclose = () => {
-    window.clearInterval(socketHeartbeatTimer);
-    socketHeartbeatTimer = null;
-    liveSocket = null;
-  };
-}
-function startBinanceStream(symbol, interval, limit) {
-  closeLiveSocket();
-  const stream = `${symbol.toLowerCase()}@kline_${interval}`;
-  liveSocket = new WebSocket(`wss://stream.binance.com:9443/ws/${stream}`);
-
-  liveSocket.onopen = () => {
-    el.status.textContent = `${symbol} ${interval} LIVE TICK`;
-  };
-
-  liveSocket.onmessage = (event) => {
-    const message = JSON.parse(event.data);
-    if (!message.k || !chart) return;
-
-    const candle = updateLastCandle(message.k, limit);
-    if (candle) renderLiveCandle(candle, Number(message.k.c));
-    maybeRefreshComputed(1800);
-
-    const close = formatPrice(message.k.c);
-    el.status.textContent = `${symbol} ${interval} LIVE ${close}`;
-  };
-
-  liveSocket.onerror = () => {
-    el.status.textContent = `${symbol} ${interval} websocket lá»—i, Ä‘ang dÃ¹ng poll dá»± phÃ²ng`;
-    startTickerFallback('binance', symbol, interval, limit);
-  };
-
-  liveSocket.onclose = () => {
-    liveSocket = null;
-    if (!tickPollTimer) startTickerFallback('binance', symbol, interval, limit);
-  };
-}
-
-function startTradingViewStream(symbol, interval, limit, token) {
+function startTradingViewStream(symbol, interval, limit, isReconnect = false) {
   closeLiveSocket();
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const params = new URLSearchParams({
@@ -3360,11 +2615,12 @@ function startTradingViewStream(symbol, interval, limit, token) {
   liveSocket = new WebSocket(`${protocol}//${window.location.host}/api/ws/price?${params}`);
 
   liveSocket.onopen = () => {
-    twelveDataReconnectAttempts = 0;
+    reconnectAttempts = 0;
     socketHeartbeatTimer = window.setInterval(() => {
       if (liveSocket?.readyState === WebSocket.OPEN) liveSocket.send('ping');
     }, 15000);
-    el.status.textContent = `${symbol} ${interval} TRADINGVIEW ${tvExchange(symbol)} dang ket noi`;
+    el.status.textContent = `${symbol} ${interval} TRADINGVIEW ${tvExchange(symbol)} đang kết nối`;
+    if (isReconnect) fillMissedCandles(symbol, interval, limit);
   };
 
   liveSocket.onmessage = (event) => {
@@ -3374,7 +2630,7 @@ function startTradingViewStream(symbol, interval, limit, token) {
       return;
     }
     if (message.type === 'error') {
-      el.status.textContent = `${symbol} TradingView loi: ${message.error || 'stream error'}`;
+      el.status.textContent = `${symbol} TradingView lỗi: ${message.error || 'stream error'}`;
       return;
     }
     const price = Number(message.price ?? message.p ?? message.value);
@@ -3386,67 +2642,41 @@ function startTradingViewStream(symbol, interval, limit, token) {
     el.status.textContent = `${symbol} ${interval} TRADINGVIEW ${tvExchange(symbol)} LIVE ${formatPrice(price)} ${new Date(timestampMs).toLocaleTimeString()}`;
   };
 
-  liveSocket.onerror = () => {
-    el.status.textContent = `${symbol} TradingView loi, dang ket noi lai...`;
-  };
-
+  // A failed connection closes too, so this covers both.
   liveSocket.onclose = () => {
     window.clearInterval(socketHeartbeatTimer);
     socketHeartbeatTimer = null;
     liveSocket = null;
-    if (twelveDataReconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-      const delay = Math.min(2000 * 2 ** twelveDataReconnectAttempts, 30000);
-      twelveDataReconnectAttempts += 1;
-      window.setTimeout(() => {
-        if (el.source.value === 'tradingview') startTradingViewStream(symbol, interval, limit, token);
-      }, delay);
-    } else {
-      el.status.textContent = `${symbol} TradingView mat ket noi, dang dung TwelveData du phong`;
-      startTwelveDataStream(symbol, interval, limit, token);
-    }
+    retryTradingView(() => startTradingViewStream(symbol, interval, limit, true));
   };
 }
 
-function startLiveStream(source, symbol, interval, limit, token) {
-  if (source === 'binance') {
-    startBinanceStream(symbol, interval, limit);
-    return;
+// The candles that closed while the connection was lost.
+async function fillMissedCandles(symbol, interval, limit) {
+  const loadId = chartLoadId;
+  try {
+    const [candles, dailyCandles] = await fetchChartCandles(symbol, interval, limit);
+    if (loadId !== chartLoadId) return;
+    currentCandles = candles;
+    currentDailyCandles = dailyCandles;
+    renderComputed(currentCandles, currentDailyCandles, false);
+  } catch (error) {
+    console.warn('Missed candles not loaded:', error.message);
   }
-
-  if (source === 'twelvedata') {
-    startTwelveDataStream(symbol, interval, limit, token);
-    return;
-  }
-
-  if (source === 'tradingview') {
-    startTradingViewStream(symbol, interval, limit, token);
-    return;
-  }
-
-  closeLiveSocket();
-  startTickerFallback(source, symbol, interval, limit, token);
 }
 
 async function loadChart() {
+  const loadId = ++chartLoadId;
   chartTier = currentTier();
   window.CraziiAlerts?.refresh();
   const symbol = el.symbol.value.trim().toUpperCase();
-  const source = el.source.value;
-  const token = el.token.value.trim();
   const interval = el.interval.value;
   const limit = Number(el.limit.value);
   syncTimeframeButtons();
   el.symbol.value = symbol;
   symbolPicker?.setSymbol(symbol);
   window.localStorage.setItem('chartSymbol', symbol);
-  const sourceNote = source === 'yahoo'
-    ? 'Yahoo fallback data, delayed'
-    : source === 'twelvedata'
-      ? 'TwelveData live data'
-      : source === 'tradingview'
-        ? `TradingView ${tvExchange(symbol)}`
-      : `${source} data`;
-  el.status.textContent = `Loading ${symbol} ${interval} ${sourceNote}...`;
+  el.status.textContent = `${symbol} ${interval} TRADINGVIEW ${tvExchange(symbol)} đang tải…`;
   el.reload.disabled = true;
   closeLiveSocket();
   window.clearInterval(refreshTimer);
@@ -3457,77 +2687,53 @@ async function loadChart() {
   latestSignalTelegram = null;
   telegramSignalStates = [];
   signalDetectionReady = false;
+  let loaded;
   try {
-    let activeSource = source;
-    let activeToken = token;
-    let candles;
-    let dailyCandles;
-
-    try {
-      [candles, dailyCandles] = await Promise.all([
-        fetchMarketCandles(source, symbol, interval, limit, token),
-        fetchMarketDaily(source, symbol, token),
-      ]);
-    } catch (error) {
-      if (source === 'tradingview' || (source === 'twelvedata' && isTwelveDataLimitError(error))) {
-        activeSource = source === 'tradingview' ? 'twelvedata' : 'yahoo';
-        activeToken = source === 'tradingview' ? token : '';
-        el.status.textContent = source === 'tradingview'
-          ? 'TradingView history loi, dang dung TwelveData du phong...'
-          : 'TwelveData het han muc, dang dung Yahoo du phong...';
-        [candles, dailyCandles] = await Promise.all([
-          fetchMarketCandles(activeSource, symbol, interval, limit, activeToken),
-          fetchMarketDaily(activeSource, symbol, activeToken),
-        ]);
-      } else {
-        throw error;
-      }
-    }
-
-    const nextMarkerContext = `${symbol}|${interval}|${activeSource}`;
-    if (persistentMarkerContext !== nextMarkerContext) {
-      persistentSignalMarkers.clear();
-      persistentMarkerContext = nextMarkerContext;
-    }
-
-    currentCandles = candles;
-    currentDailyCandles = dailyCandles;
-
-    initChart();
-    renderComputed(currentCandles, currentDailyCandles, true);
-    loadTrendFrames(activeSource, symbol, interval, activeToken);
-    startLiveStream(activeSource, symbol, interval, limit, activeToken);
-
-    refreshTimer = window.setInterval(async () => {
-      try {
-        currentDailyCandles = await fetchMarketDaily(activeSource, symbol, activeToken);
-      } catch (error) {
-        if (activeSource === 'twelvedata' && isTwelveDataLimitError(error)) {
-          el.status.textContent = `TwelveData het han muc/loi (${error.message}), se thu lai...`;
-          return;
-        }
-        throw error;
-      }
-    }, Math.min(Math.max(intervalMs[interval] || dailyRefreshMinMs, dailyRefreshMinMs), 6 * 3_600_000));
+    loaded = await fetchChartCandles(symbol, interval, limit);
   } catch (error) {
-    console.error(error);
-    el.status.textContent = error.message;
+    if (loadId !== chartLoadId) return;
+    console.warn('TradingView candles not loaded:', error.message);
+    retryTradingView(loadChart);
+    return;
   } finally {
-    el.reload.disabled = false;
+    if (loadId === chartLoadId) el.reload.disabled = false;
   }
+  if (loadId !== chartLoadId) return;
+  reconnectAttempts = 0;
+
+  const nextMarkerContext = `${symbol}|${interval}`;
+  if (persistentMarkerContext !== nextMarkerContext) {
+    persistentSignalMarkers.clear();
+    persistentMarkerContext = nextMarkerContext;
+  }
+  [currentCandles, currentDailyCandles] = loaded;
+
+  initChart();
+  renderComputed(currentCandles, currentDailyCandles, true);
+  loadTrendFrames(symbol, interval);
+  startTradingViewStream(symbol, interval, limit);
+
+  refreshTimer = window.setInterval(async () => {
+    try {
+      const dailyCandles = await fetchTradingViewCandles(symbol, '1d', 260);
+      if (loadId === chartLoadId) currentDailyCandles = dailyCandles;
+    } catch (error) {
+      console.warn('Daily candles not refreshed:', error.message); // asked again next time
+    }
+  }, Math.min(Math.max(intervalMs[interval] || dailyRefreshMinMs, dailyRefreshMinMs), 6 * 3_600_000));
 }
 
 // Real H4 / H1 / M15 candles for the trend indicator (refreshed every 5 min).
 // Without them the server builds those frames from the chart's own candles.
-async function loadTrendFrames(source, symbol, interval, token) {
-  const key = `${source}|${symbol}|${interval}`;
+async function loadTrendFrames(symbol, interval) {
+  const key = `${symbol}|${interval}`;
   if (key !== trendFramesKey) trendFrames = {};
   trendFramesKey = key;
   window.clearTimeout(trendFramesTimer);
   if (!isVipUser()) return;
   if (window.CraziiTrend?.settings.enabled !== false) {
     const frames = ['4h', '1h', '15m'].filter((name) => name !== interval);
-    const results = await Promise.allSettled(frames.map((name) => fetchMarketCandles(source, symbol, name, 300, token)));
+    const results = await Promise.allSettled(frames.map((name) => fetchTradingViewCandles(symbol, name, 300)));
     if (key !== trendFramesKey) return;
     const next = {};
     results.forEach((result, i) => {
@@ -3538,7 +2744,7 @@ async function loadTrendFrames(source, symbol, interval, token) {
     trendFrames = next;
     if (currentCandles?.length) renderComputed(currentCandles, currentDailyCandles);
   }
-  trendFramesTimer = window.setTimeout(() => loadTrendFrames(source, symbol, interval, token), 5 * 60 * 1000);
+  trendFramesTimer = window.setTimeout(() => loadTrendFrames(symbol, interval), 5 * 60 * 1000);
 }
 
 const timeframeLabels = {
@@ -3752,7 +2958,7 @@ document.addEventListener('click', () => {
   setAdvancedControlsOpen(false);
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && !liveSocket && !tickPollTimer && authState.sessionId) {
+  if (document.visibilityState === 'visible' && !liveSocket && authState.sessionId) {
     loadChart();
   }
 });
@@ -3836,22 +3042,6 @@ symbolPicker = window.CraziiSymbolPicker?.mount({
 const savedChartSymbol = window.localStorage.getItem('chartSymbol');
 if (savedChartSymbol && /^[A-Z0-9:._!-]{2,30}$/.test(savedChartSymbol)) el.symbol.value = savedChartSymbol;
 symbolPicker?.setSymbol(el.symbol.value);
-el.source.addEventListener('change', () => {
-  window.localStorage.setItem('marketSource', el.source.value);
-  el.token.value = window.localStorage.getItem(sourceTokenKey(el.source.value)) || '';
-  const current = el.symbol.value.trim().toUpperCase();
-  if (el.source.value === 'binance' && (current === 'XAUUSD' || current === 'GOLD')) {
-    el.symbol.value = 'ETHUSDT';
-  }
-  if (el.source.value !== 'binance' && (current === 'ETHUSDT' || current === 'BTCUSDT')) {
-    el.symbol.value = 'XAUUSD';
-  }
-  loadChart();
-});
-el.token.addEventListener('change', () => {
-  window.localStorage.setItem(sourceTokenKey(el.source.value), el.token.value.trim());
-  if (el.source.value === 'twelvedata' || el.source.value === 'tradingview') loadChart();
-});
 function applyOpOffsetChange() {
   window.localStorage.setItem('opOffset', el.opOffset.value.trim() || '0');
   if (currentCandles.length && currentDailyCandles.length) {
@@ -3954,8 +3144,8 @@ el.loginForm?.addEventListener('submit', async (event) => {
     if (authMode === 'register') await register();
     else await login(username, password);
   } catch (error) {
-    if (error.reason === 'pending_approval') {
-      setLoginInfo(error.message);
+    if (error.data?.sessionId) {
+      askMt5Id(error.data.sessionId);
       return;
     }
     el.loginError.textContent = error.message;
@@ -3994,101 +3184,6 @@ document.querySelector('#passwordToggle')?.addEventListener('click', (event) => 
 el.kickLoginAgain?.addEventListener('click', () => {
   el.sessionKickNotice?.classList.add('hidden');
   openLogin();
-});
-
-el.adminButton?.addEventListener('click', async () => {
-  el.adminPanel?.classList.remove('hidden');
-  setAdminTab('users');
-});
-
-el.closeAdmin?.addEventListener('click', () => {
-  el.adminPanel?.classList.add('hidden');
-});
-
-el.adminPanel?.addEventListener('click', (event) => {
-  if (event.target === el.adminPanel) {
-    el.adminPanel.classList.add('hidden');
-  }
-});
-
-document.querySelector('#allowEmailForm')?.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const input = document.querySelector('#allowEmailInput');
-  const email = input.value.trim();
-  if (!email) return;
-  await adminPost('/api/auth/admin/allow-email', { email });
-  if (!el.adminError.textContent) input.value = '';
-});
-
-el.createUserForm?.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const username = el.newUsername.value.trim();
-  const password = el.newPassword.value;
-  const role = el.newRole.value;
-  if (!username || !password) {
-    el.adminError.textContent = 'Nhap tai khoan va mat khau moi.';
-    return;
-  }
-
-  await adminPost('/api/auth/admin/create-user', { username, password, role });
-  if (!el.adminError.textContent) {
-    el.newUsername.value = '';
-    el.newPassword.value = '';
-    el.newRole.value = 'user';
-  }
-});
-
-el.adminUsersSection?.addEventListener('click', async (event) => {
-  const button = event.target.closest('button[data-admin-action]');
-  if (!button || button.disabled) return;
-  const userId = button.dataset.userId;
-  const action = button.dataset.adminAction;
-
-  if (action === 'kick') {
-    await adminPost('/api/auth/admin/kick', { userId });
-    return;
-  }
-
-  if (action === 'approve' || action === 'reject') {
-    await adminPost(`/api/auth/admin/${action}-user`, { userId });
-    return;
-  }
-
-  if (action === 'delete') {
-    if (!window.confirm('Xóa hẳn tài khoản này? Không khôi phục được.')) return;
-    await adminPost('/api/auth/admin/delete-user', { userId });
-    return;
-  }
-
-  if (action === 'vip') {
-    await adminPost('/api/auth/admin/set-vip', {
-      userId,
-      enabled: button.dataset.enabled === '1',
-    });
-    return;
-  }
-
-  if (action === 'course') {
-    await adminPost('/api/auth/admin/set-course', {
-      userId,
-      enabled: button.dataset.enabled === '1',
-    });
-    return;
-  }
-
-  if (action === 'toggle') {
-    await adminPost('/api/auth/admin/toggle-user', {
-      userId,
-      enabled: button.dataset.enabled === '1',
-    });
-    return;
-  }
-
-  if (action === 'password') {
-    const password = window.prompt('Nhập mật khẩu mới (tối thiểu 12 ký tự):');
-    if (!password) return;
-    await adminPost('/api/auth/admin/change-password', { userId, password });
-  }
 });
 
 hiddenPriceLevels = loadHiddenPriceLevels();

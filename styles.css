@@ -179,34 +179,6 @@ body.auth-locked .app-shell {
   margin: 0 auto;
 }
 
-.toolbar-token-input {
-  height: 32px;
-  width: 132px;
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.94);
-  color: var(--ink);
-  padding: 0 10px;
-  font-size: 12px;
-  font-weight: 600;
-  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
-  outline: none;
-  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease, background 140ms ease;
-}
-
-.toolbar-token-input::placeholder {
-  color: #94a3b8;
-  font-weight: 500;
-}
-
-.toolbar-token-input:focus {
-  border-color: var(--green);
-  background: #ffffff;
-  box-shadow: 0 0 0 3px rgba(8, 160, 69, 0.14), 0 8px 20px rgba(8, 160, 69, 0.08);
-  transform: translateY(-1px);
-}
-
 .account-actions {
   display: inline-flex;
   align-items: center;
@@ -441,45 +413,6 @@ body > #advancedControlsPanel:not(.hidden) {
 #limitSelect,
 #intervalSelect {
   display: none;
-}
-
-.market-feed-control {
-  display: inline-flex;
-  align-items: center;
-  height: 34px;
-  min-width: min(260px, 22vw);
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #ffffff;
-  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
-}
-
-.market-feed-control span {
-  display: inline-grid;
-  place-items: center;
-  align-self: stretch;
-  padding: 0 9px;
-  background: linear-gradient(180deg, #eef7ef, #dff3e6);
-  color: #14532d;
-  font-size: 11px;
-  font-weight: 800;
-  white-space: nowrap;
-}
-
-.market-feed-control #sourceSelect {
-  height: 32px;
-  min-width: 0;
-  width: 100%;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-.market-feed-control:focus-within {
-  border-color: var(--green);
-  box-shadow: 0 0 0 3px rgba(8, 160, 69, 0.14);
 }
 
 .op-adjust-control {
@@ -1098,8 +1031,7 @@ select {
 }
 
 .auth-screen,
-.session-kick,
-.admin-panel {
+.session-kick {
   position: fixed;
   inset: 0;
   z-index: 100;
@@ -1193,9 +1125,7 @@ select {
   font-weight: 800;
 }
 
-.login-panel input,
-.create-user-form input,
-.create-user-form select {
+.login-panel input {
   height: 42px;
   min-width: 0;
   border: 1px solid #cbd5e1;
@@ -1208,19 +1138,14 @@ select {
   transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
 }
 
-.login-panel input:focus,
-.create-user-form input:focus,
-.create-user-form select:focus {
+.login-panel input:focus {
   border-color: #16a34a;
   background: #ffffff;
   box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.14);
 }
 
 .login-panel button,
-.session-kick button,
-.create-user-form button,
-.admin-head button,
-.admin-user-actions button {
+.session-kick button {
   height: 40px;
   border: 1px solid #020617;
   border-radius: 8px;
@@ -1241,22 +1166,17 @@ select {
 }
 
 .login-panel button:hover,
-.session-kick button:hover,
-.create-user-form button:hover,
-.admin-head button:hover,
-.admin-user-actions button:hover {
+.session-kick button:hover {
   transform: translateY(-1px);
 }
 
-.login-panel button[disabled],
-.create-user-form button[disabled] {
+.login-panel button[disabled] {
   cursor: wait;
   opacity: 0.65;
   transform: none;
 }
 
-.login-error,
-.admin-error {
+.login-error {
   min-height: 18px;
   color: #b91c1c;
   font-size: 12px;
@@ -1285,157 +1205,6 @@ select {
   font-size: 13px;
   font-weight: 800;
   line-height: 1.4;
-}
-
-.admin-dialog {
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
-  gap: 14px;
-  width: min(1040px, 100%);
-  max-height: min(86vh, 760px);
-  min-height: 0;
-  overflow: hidden;
-  padding: 18px;
-  border: 1px solid rgba(226, 232, 240, 0.9);
-  border-radius: 12px;
-  background: #ffffff;
-  box-shadow: 0 30px 80px rgba(2, 6, 23, 0.36);
-}
-
-.admin-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.admin-panel {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
-}
-
-.admin-section {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.admin-head strong {
-  display: block;
-  color: #0f172a;
-  font-size: 19px;
-  font-weight: 800;
-}
-
-.admin-head span {
-  display: block;
-  margin-top: 4px;
-  color: #64748b;
-  font-size: 12px;
-  font-weight: 800;
-}
-
-.admin-head button,
-.admin-user-actions button {
-  border-color: #d9e2ef;
-  background: #ffffff;
-  color: #0f172a;
-}
-
-.create-user-form {
-  display: grid;
-  grid-template-columns: minmax(130px, 1fr) minmax(130px, 1fr) 110px auto;
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #f8fafc;
-}
-
-.admin-user-list {
-  display: grid;
-  gap: 10px;
-  flex: 1 1 auto;
-  min-height: 0;
-  max-height: none;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding-right: 2px;
-  padding-bottom: 4px;
-  touch-action: pan-y;
-  scrollbar-gutter: stable;
-}
-
-.admin-device-list {
-  flex: 1 1 auto;
-  min-height: 0;
-  max-height: none !important;
-  overflow-x: hidden !important;
-  overflow-y: auto !important;
-  overscroll-behavior: contain;
-  padding-bottom: 4px;
-  touch-action: pan-y;
-  scrollbar-gutter: stable;
-}
-
-.admin-user-row {
-  display: grid;
-  grid-template-columns: minmax(120px, 0.8fr) minmax(180px, 1fr) minmax(140px, 0.8fr) auto;
-  align-items: center;
-  gap: 12px;
-  min-height: 72px;
-  padding: 12px;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #ffffff;
-  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.06);
-}
-
-.admin-user-row strong {
-  display: block;
-  color: #0f172a;
-  font-size: 14px;
-}
-
-.admin-user-row span,
-.admin-user-row small {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  color: #475569;
-  font-size: 11px;
-  font-weight: 800;
-  line-height: 1.35;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.admin-user-status.online strong::after {
-  content: " online";
-  display: inline-block;
-  margin-left: 6px;
-  color: #16a34a;
-  font-size: 11px;
-}
-
-.admin-user-actions {
-  display: inline-flex;
-  justify-content: flex-end;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.admin-user-actions button.danger {
-  border-color: #fecaca;
-  color: #b91c1c;
-}
-
-.admin-user-actions button[disabled] {
-  cursor: not-allowed;
-  opacity: 0.45;
 }
 
 .signal-notice pre {
@@ -1619,18 +1388,8 @@ select {
     min-width: 128px;
   }
 
-  .market-feed-control {
-    flex: 0 0 220px;
-    min-width: 220px;
-  }
-
   .op-adjust-control {
     flex: 0 0 146px;
-  }
-
-  .toolbar-token-input {
-    width: 108px;
-    font-size: 16px;
   }
 
   .watermark::before {
@@ -1648,22 +1407,7 @@ select {
     font-size: 42px;
     opacity: 0.55;
   }
-
-  .create-user-form,
-  .admin-user-row {
-    grid-template-columns: 1fr;
-  }
-
-  .admin-user-actions {
-    justify-content: flex-start;
-    flex-wrap: wrap;
-  }
 }
-
-
-
-
-
 
 @media (max-width: 620px) {
   .toolbar {
@@ -1717,17 +1461,8 @@ select {
     font-size: 16px;
   }
 
-  .market-feed-control {
-    width: 100%;
-    min-width: 0;
-  }
-
   .op-adjust-control {
     width: 100%;
-  }
-
-  .toolbar-token-input {
-    width: 92px;
   }
 
   .op-adjust-control #opOffsetInput {
@@ -1838,40 +1573,13 @@ select {
     gap: 14px;
   }
 
-  .login-panel input,
-  .create-user-form input,
-  .create-user-form select {
+  .login-panel input {
     height: 44px;
     font-size: 16px;
   }
 
   .login-panel h1 {
     font-size: 26px;
-  }
-
-  .admin-panel {
-    padding: 0;
-  }
-
-  .admin-dialog {
-    width: 100vw;
-    height: 100vh;
-    height: 100dvh;
-    max-height: 100vh;
-    max-height: 100dvh;
-    min-height: 0;
-    border-radius: 0;
-    padding: 12px;
-    padding-top: max(12px, env(safe-area-inset-top));
-    padding-bottom: max(12px, env(safe-area-inset-bottom));
-  }
-
-  .admin-user-list {
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .admin-device-list {
-    -webkit-overflow-scrolling: touch;
   }
 }
 
@@ -2820,25 +2528,6 @@ select {
   background: #2a2e39;
 }
 
-.toolbar .toolbar-token-input {
-  height: 32px;
-  color: #d1d4dc;
-  background: #1e222d;
-  border: 1px solid #2a2e39;
-  box-shadow: none;
-}
-
-.toolbar .toolbar-token-input::placeholder {
-  color: #6a6d78;
-}
-
-.toolbar .toolbar-token-input:focus {
-  background: #1e222d;
-  border-color: #2962ff;
-  box-shadow: 0 0 0 3px rgba(41, 98, 255, 0.18);
-  transform: none;
-}
-
 /* Account. */
 .toolbar .account-name {
   color: #d1d4dc;
@@ -3148,16 +2837,6 @@ body.m-layout .m-sheet.hidden {
   box-shadow: none;
 }
 
-.m-sheet .toolbar-token-input {
-  width: 100%;
-  height: 40px;
-  color: #d1d4dc;
-  background: #131722;
-  border: 1px solid #2a2e39;
-  border-radius: 8px;
-  font-size: 16px;
-}
-
 .m-sheet .account-actions {
   justify-content: flex-start;
   width: 100%;
@@ -3305,77 +2984,6 @@ body.m-layout .tr-table[data-pos='tr'] {
   background: #e2e8f0;
 }
 
-.admin-pending {
-  display: grid;
-  gap: 8px;
-  margin-bottom: 12px;
-  padding: 12px;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  border-radius: 10px;
-}
-
-.admin-pending > strong {
-  color: #92400e;
-  font-size: 13px;
-}
-
-.admin-pending > strong span {
-  display: inline-grid;
-  place-items: center;
-  min-width: 20px;
-  height: 20px;
-  margin-left: 4px;
-  padding: 0 6px;
-  color: #ffffff;
-  background: #f59e0b;
-  border-radius: 999px;
-  font-size: 11px;
-}
-
-.admin-pending-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px;
-  background: #ffffff;
-  border: 1px solid #fef3c7;
-  border-radius: 8px;
-}
-
-.admin-pending-row > div:first-child {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.admin-pending-row strong {
-  color: #0f172a;
-  font-size: 13px;
-  word-break: break-all;
-}
-
-.admin-pending-row span,
-.admin-pending-row small {
-  color: #64748b;
-  font-size: 11px;
-}
-
-.admin-user-actions button.approve {
-  border-color: #089981;
-  background: #089981;
-}
-
-.allow-email-form {
-  margin-bottom: 8px;
-}
-
-.create-user-form.allow-email-form {
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
 /* The candle timer now sits under the last price on the price scale
    (price-countdown.js), like TradingView, so the old corner box is hidden. */
 .candle-countdown {
@@ -3494,7 +3102,6 @@ body.m-layout .timeframe-more-button {
   height: 30px;
   padding: 0 4px;
 }
-
 
 .status-pill.status-live-hidden {
   display: none;
@@ -4169,136 +3776,6 @@ textarea {
   color: var(--ui-gold-ink);
 }
 
-/* ---------- account admin ---------- */
-.admin-dialog {
-  border: 1px solid var(--ui-line);
-  border-radius: 16px;
-  background: linear-gradient(180deg, #171c27, #121722);
-  color: var(--ui-ink);
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
-}
-
-.admin-head strong {
-  color: var(--ui-ink);
-  font-weight: 700;
-}
-
-.admin-head span {
-  color: var(--ui-muted);
-  font-weight: 400;
-}
-
-.admin-dialog .admin-head button,
-.admin-dialog .admin-user-actions button,
-.admin-dialog .admin-device-actions button {
-  height: 34px;
-  border: 1px solid var(--ui-line);
-  background: var(--ui-raised);
-  color: var(--ui-ink);
-  font-weight: 600;
-  box-shadow: none;
-}
-
-.admin-dialog .admin-head button:hover,
-.admin-dialog .admin-user-actions button:hover,
-.admin-dialog .admin-device-actions button:hover {
-  border-color: var(--ui-line-strong);
-  background: #252c3c;
-}
-
-.admin-dialog .admin-user-actions button.danger {
-  border-color: rgba(246, 70, 93, 0.45);
-  background: rgba(246, 70, 93, 0.1);
-  color: #ff8a9a;
-}
-
-.admin-dialog .admin-user-actions button.approve {
-  border-color: transparent;
-  background: var(--ui-green);
-  color: #04140d;
-}
-
-.admin-dialog .create-user-form {
-  border: 1px solid var(--ui-line);
-  background: var(--ui-card);
-}
-
-.admin-dialog .create-user-form input,
-.admin-dialog .create-user-form select {
-  border: 1px solid var(--ui-line);
-  background: var(--ui-input);
-  color: var(--ui-ink);
-  font: 500 13px/1 var(--font-ui);
-}
-
-.admin-dialog .create-user-form input::placeholder {
-  color: #5d6578;
-}
-
-.admin-dialog .create-user-form input:focus,
-.admin-dialog .create-user-form select:focus {
-  border-color: var(--ui-gold);
-  background: var(--ui-input);
-  box-shadow: var(--ui-focus);
-}
-
-.admin-dialog .create-user-form button {
-  border: 0;
-  background: linear-gradient(135deg, #f7cf3d, #e9a800);
-  color: var(--ui-gold-ink);
-  font-weight: 700;
-}
-
-.admin-dialog .admin-user-row,
-.admin-dialog .admin-device-row,
-.admin-dialog .admin-pending-row {
-  border: 1px solid var(--ui-line);
-  background: var(--ui-card);
-  box-shadow: none;
-}
-
-.admin-dialog .admin-user-row strong,
-.admin-dialog .admin-pending-row strong {
-  color: var(--ui-ink);
-}
-
-.admin-dialog .admin-user-row span,
-.admin-dialog .admin-user-row small,
-.admin-dialog .admin-pending-row span,
-.admin-dialog .admin-pending-row small {
-  color: var(--ui-muted);
-}
-
-.admin-dialog .admin-pending {
-  border-color: rgba(240, 185, 11, 0.3);
-  background: rgba(240, 185, 11, 0.06);
-}
-
-.admin-dialog .admin-pending > strong {
-  color: #f6d77a;
-}
-
-.admin-dialog .admin-error {
-  color: #ff8a9a;
-}
-
-.admin-dialog .admin-error:empty {
-  display: none;
-}
-
-.admin-tabs .admin-tab-button {
-  border-color: var(--ui-line);
-  background: transparent;
-  color: var(--ui-muted);
-  font-weight: 600;
-}
-
-.admin-tabs .admin-tab-button.admin-tab-active {
-  border-color: var(--ui-line-strong);
-  background: var(--ui-raised);
-  color: var(--ui-ink);
-}
-
 /* ---------- chart settings panel (moved to <body> when opened) ---------- */
 #advancedControlsPanel {
   border: 1px solid var(--ui-line);
@@ -4322,14 +3799,12 @@ textarea {
   box-shadow: var(--ui-focus);
 }
 
-#advancedControlsPanel .market-feed-control,
 #advancedControlsPanel .op-adjust-control {
   border: 1px solid var(--ui-line);
   background: var(--ui-input);
   box-shadow: none;
 }
 
-#advancedControlsPanel .market-feed-control span,
 #advancedControlsPanel .op-adjust-control span,
 #advancedControlsPanel .level-visibility-control > span {
   background: var(--ui-raised);
@@ -4337,23 +3812,11 @@ textarea {
   font-weight: 700;
 }
 
-#advancedControlsPanel .market-feed-control #sourceSelect,
-#advancedControlsPanel .op-adjust-control #opOffsetInput,
-#advancedControlsPanel .token-control input {
+#advancedControlsPanel .op-adjust-control #opOffsetInput {
   border: 0;
   background: transparent;
   color: var(--ui-ink);
   box-shadow: none;
-}
-
-#advancedControlsPanel .token-control {
-  min-width: 220px;
-}
-
-#advancedControlsPanel .token-control input {
-  width: 100%;
-  height: 32px;
-  font-weight: 500;
 }
 
 #advancedControlsPanel .op-reset-button {
@@ -4744,12 +4207,6 @@ body:not(.tier-vip) .pane-label {
 
 .vip-note:empty {
   display: none;
-}
-
-.admin-dialog .admin-user-actions button.vip-on {
-  border-color: rgba(240, 185, 11, 0.5);
-  background: rgba(240, 185, 11, 0.1);
-  color: #f6d77a;
 }
 
 /* inside the rounded Xu hướng / RT / BUY-SELL pills the lock sits inline */

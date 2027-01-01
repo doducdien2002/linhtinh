@@ -17,6 +17,8 @@ const { lessonsFor, canHearAudio } = require('./learn-access');
 const symbolCatalog = require('./symbol-catalog');
 const { clientScript } = require('./client-code');
 const { addSession, revokeSession, revokeUserSessions } = require('./auth-sessions');
+const { accessState, createMt5Access, lockUser, unlockUser } = require('./mt5-access');
+const { createExnessPartner } = require('./exness-partner');
 const { cleanPost, createFeed, createRateLimit, viewPost } = require('./signal-feed');
 
 const root = __dirname;
@@ -90,6 +92,8 @@ const blockedFileNames = new Set([
   'client-code.js',
   'signal-feed.js',
   'auth-sessions.js',
+  'mt5-access.js',
+  'exness-partner.js',
   'package.json',
   'package-lock.json',
   '.env',
@@ -135,7 +139,7 @@ function securityHeaders(type) {
       "img-src 'self' data: https://*.googleusercontent.com",
       "media-src 'self' blob:",
       "frame-src https://accounts.google.com/gsi/ https://www.youtube-nocookie.com",
-      "connect-src 'self' https://api.telegram.org wss://stream.binance.com:9443 wss://ws.twelvedata.com https://accounts.google.com/gsi/",
+      "connect-src 'self' https://api.telegram.org https://accounts.google.com/gsi/",
       "frame-ancestors 'none'",
       "base-uri 'self'",
       "form-action 'self'",
@@ -520,6 +524,8 @@ function sanitizeUser(user, includeAdminFields = false) {
     contact: user.contact || '',
     signupIp: user.signupIp || '',
     approvedAt: user.approvedAt || '',
+    mt5Id: user.mt5Id || '',
+    lockKind: user.lockKind || '',
   };
 }
 
@@ -541,17 +547,22 @@ function sanitizeSession(session, store) {
   };
 }
 
-// 'active' | 'pending' (signed up, waiting for an admin) | 'rejected'.
+// 'active' | 'pending' (signed up, has not given an MT5 ID yet) | 'rejected'.
 // Accounts created before this field existed are active.
 function userStatus(user) {
   return user?.status || 'active';
 }
 
-function pendingApprovalError(user) {
-  if (userStatus(user) === 'rejected') {
-    return sessionError(403, 'Tài khoản đã bị admin từ chối.', 'rejected');
-  }
-  return sessionError(403, 'Tài khoản đang chờ admin duyệt. Bạn sẽ vào được ngay sau khi được duyệt.', 'pending_approval');
+// Why an account cannot be used now, null when it can (see mt5-access.js).
+// 'mt5_required' makes the site ask for an MT5 ID (mt5-gate.js).
+function accessProblem(user) {
+  const state = accessState(user);
+  if (state === 'open') return null;
+  if (state === 'locked') return sessionError(403, 'ID MT5 không hợp lệ.', 'mt5_required');
+  if (state === 'new') return sessionError(403, 'Nhập ID MT5 để sử dụng.', 'mt5_required');
+  return userStatus(user) === 'rejected'
+    ? sessionError(403, 'Tài khoản đã bị admin từ chối.', 'rejected')
+    : sessionError(403, 'Tài khoản đã bị khóa.', 'disabled');
 }
 
 function newUserRecord(fields) {
@@ -791,6 +802,8 @@ async function resolveSession(store, payload = {}, req = null) {
   const session = store.sessions.find((item) => item.id === sessionId);
   if (!session || session.revokedAt) {
     const reason = session?.revokedReason || 'invalid_session';
+    const owner = ['disabled', 'mt5'].includes(reason) && store.users.find((item) => item.id === session.userId);
+    if (owner) throw accessProblem(owner) || sessionError(401, 'Tài khoản đã được mở. Đăng nhập lại để vào.', 'reopened');
     const messages = {
       another_device_login: [409, 'Tài khoản này vừa đăng nhập trên thiết bị khác.'],
       logout: [401, 'Bạn đã đăng xuất.'],
@@ -812,10 +825,10 @@ async function resolveSession(store, payload = {}, req = null) {
   }
 
   const user = store.users.find((item) => item.id === session.userId);
-  if (!user || user.enabled === false || userStatus(user) !== 'active') {
+  if (!user || accessState(user) !== 'open') {
     revokeSession(session, 'disabled');
     await saveAuthStore(store);
-    throw sessionError(403, 'Tài khoản đã bị khóa.', 'disabled');
+    throw (user && accessProblem(user)) || sessionError(403, 'Tài khoản đã bị khóa.', 'disabled');
   }
 
   const currentDeviceId = req ? payloadDeviceId(payload, req) : String(payload.deviceId || '');
@@ -868,25 +881,38 @@ async function handleAuthLogin(req, res) {
 
     const store = await loadAuthStore();
     const user = findUserByUsername(store, username);
-    if (!user || user.enabled === false || !verifyPassword(payload.password, user)) {
+    if (!user || !verifyPassword(payload.password, user)) {
       recordLoginFailure(key);
       sendJson(res, 401, { ok: false, error: 'Sai tài khoản hoặc mật khẩu.' });
       return;
     }
 
     clearLoginFailures(key);
-    if (userStatus(user) !== 'active') throw pendingApprovalError(user);
-    const session = await startUserSession(store, user, payload, req);
-    sendJson(res, 200, { ok: true, sessionId: session.id, user: sanitizeUser(user) });
+    await signIn(res, store, user, payload, req);
   } catch (error) {
     sendJson(res, error.status || 400, { ok: false, error: error.message, reason: error.reason || '' });
   }
 }
 
-// A new login leaves the account's other devices signed in.
-async function startUserSession(store, user, payload, req) {
+// Who the person is was checked already: lets them in, or has the site ask for
+// an MT5 ID. For that they get a session that has ended, good for nothing else.
+async function signIn(res, store, user, payload, req) {
+  const problem = accessProblem(user);
+  if (!problem) {
+    const session = await startUserSession(store, user, payload, req);
+    sendJson(res, 200, { ok: true, sessionId: session.id, user: sanitizeUser(user) });
+    return;
+  }
+  if (problem.reason !== 'mt5_required') throw problem;
+  const session = { ...newSession(user, payload, req), revokedAt: nowIso(), revokedReason: 'mt5' };
+  addSession(store, session);
+  await saveAuthStore(store);
+  sendJson(res, problem.status, { ok: false, error: problem.message, reason: problem.reason, sessionId: session.id });
+}
+
+function newSession(user, payload, req) {
     const now = nowIso();
-    const session = {
+    return {
       id: createId('sess'),
       userId: user.id,
       deviceId: payloadDeviceId(payload, req),
@@ -899,14 +925,18 @@ async function startUserSession(store, user, payload, req) {
       revokedAt: '',
       revokedReason: '',
     };
+}
 
+// A new login leaves the account's other devices signed in.
+async function startUserSession(store, user, payload, req) {
+    const session = newSession(user, payload, req);
     addSession(store, session);
     user.activeSessionId = session.id;
     user.activeDeviceId = session.deviceId;
     user.activeDeviceName = session.deviceName;
     user.activeIp = session.ip;
     user.activeUserAgent = session.userAgent;
-    user.activeAt = now;
+    user.activeAt = session.createdAt;
     user.loginCount = Number(user.loginCount || 0) + 1;
     await saveAuthStore(store);
     return session;
@@ -958,7 +988,7 @@ async function handleAuthRegister(req, res) {
     const store = await loadAuthStore();
     if (findUserByUsername(store, username)) throw sessionError(409, 'Tên tài khoản đã có người dùng.');
     const hashed = hashPassword(password);
-    store.users.push(newUserRecord({
+    const user = newUserRecord({
       username,
       displayName: displayName || username,
       status: 'pending',
@@ -966,13 +996,9 @@ async function handleAuthRegister(req, res) {
       passwordSalt: hashed.salt,
       passwordHash: hashed.hash,
       signupIp: requestIp(req),
-    }));
-    await saveAuthStore(store);
-    sendJson(res, 200, {
-      ok: true,
-      pending: true,
-      message: 'Đã đăng ký. Tài khoản đang chờ admin duyệt, sau khi duyệt bạn đăng nhập bằng tài khoản này.',
     });
+    store.users.push(user);
+    await signIn(res, store, user, payload, req);
   } catch (error) {
     sendJson(res, error.status || 400, { ok: false, error: error.message, reason: error.reason || '' });
   }
@@ -1028,7 +1054,7 @@ async function handleAuthGoogle(req, res) {
       || store.users.find((item) => item.email && item.email.toLowerCase() === profile.email);
 
     if (!user) {
-      // First time this Gmail signs in: create the account, waiting for an admin.
+      // First time this Gmail signs in: create the account, waiting for its MT5 ID.
       user = newUserRecord({
         username: uniqueUsernameFromEmail(store, profile.email),
         displayName: profile.name || profile.email,
@@ -1038,21 +1064,53 @@ async function handleAuthGoogle(req, res) {
         signupIp: requestIp(req),
       });
       store.users.push(user);
-      await saveAuthStore(store);
-      throw pendingApprovalError(user);
     }
 
     if (!user.googleSub) user.googleSub = profile.sub;
     if (!user.email) user.email = profile.email;
-    if (user.enabled === false) throw sessionError(403, 'Tài khoản đã bị khóa.', 'disabled');
-    if (userStatus(user) !== 'active') {
-      await saveAuthStore(store);
-      throw pendingApprovalError(user);
-    }
-    const session = await startUserSession(store, user, payload, req);
-    sendJson(res, 200, { ok: true, sessionId: session.id, user: sanitizeUser(user) });
+    await signIn(res, store, user, payload, req);
   } catch (error) {
     sendJson(res, error.status || 400, { ok: false, error: error.message, reason: error.reason || '' });
+  }
+}
+
+// --- MT5 ID (mt5-access.js) ----------------------------------------------------
+const mt5SettingsDocName = 'mt5Settings'; // { ids, videoId }
+const mt5Access = createMt5Access({
+  loadStore: loadAuthStore,
+  saveStore: saveAuthStore,
+  loadSettings: async () => (await runtimeDoc(mt5SettingsDocName).get()).data(),
+  saveSettings: (settings) => runtimeDoc(mt5SettingsDocName).set({ ...settings, updatedAt: nowIso() }),
+  partner: createExnessPartner({
+    host: process.env.EXNESS_API_HOST,
+    apiKey: process.env.EXNESS_API_KEY,
+    privateKey: process.env.EXNESS_PRIVATE_KEY,
+  }),
+});
+
+// From the dialog of a locked or new account: what to show, or its MT5 ID.
+async function handleAuthMt5(req, res) {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { ok: false, error: 'Method not allowed' });
+    return;
+  }
+  if (rejectCrossOrigin(req, res)) return;
+  try {
+    const payload = await readJsonBody(req);
+    const gate = [String(payload.sessionId || ''), payloadDeviceId(payload, req)];
+    if (payload.mt5Id === undefined) {
+      sendJson(res, 200, { ok: true, ...await mt5Access.status(...gate) });
+      return;
+    }
+    const { store, user } = await mt5Access.submit(...gate, payload.mt5Id);
+    await signIn(res, store, user, payload, req);
+  } catch (error) {
+    if (!error.status) console.warn(`MT5 ID request failed: ${error.message}`);
+    sendJson(res, error.status || 503, {
+      ok: false,
+      error: error.status ? error.message : 'Máy chủ đang bận, thử lại sau giây lát.',
+      reason: error.reason || '',
+    });
   }
 }
 
@@ -1108,7 +1166,7 @@ async function handleAuthAdmin(req, res, url) {
     }
     if (rejectCrossOrigin(req, res)) return;
 
-    const payload = await readJsonBody(req);
+    const payload = await readJsonBody(req, 300000); // a pasted list of MT5 IDs
     const admin = await requireAdmin(store, payload, req);
 
     if (url.pathname === '/api/auth/admin/list') {
@@ -1207,6 +1265,7 @@ async function handleAuthAdmin(req, res, url) {
       }
       const existing = store.users.find((item) => item.email && item.email.toLowerCase() === email);
       if (existing) {
+        if (existing.enabled === false) unlockUser(store, existing);
         existing.status = 'active';
         existing.approvedAt = nowIso();
         existing.approvedBy = admin.user.username;
@@ -1234,12 +1293,21 @@ async function handleAuthAdmin(req, res, url) {
         sendJson(res, 400, { ok: false, error: 'Không thể tự khóa tài khoản admin đang dùng.' });
         return;
       }
-      user.enabled = payload.enabled !== false;
-      if (!user.enabled) {
-        revokeUserSessions(store, user, 'disabled');
-      }
+      if (payload.enabled === false) lockUser(store, user, payload.kind === 'mt5' ? 'mt5' : '');
+      else unlockUser(store, user);
       await saveAuthStore(store);
       sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (url.pathname === '/api/auth/admin/mt5') {
+      const { action } = payload;
+      const result = {};
+      if (action === 'add') result.added = await mt5Access.addIds(payload.ids);
+      else if (action === 'remove') result.locked = await mt5Access.removeId(payload.id);
+      else if (action === 'video') await mt5Access.setVideo(payload.link);
+      else if (action === 'test') result.test = await mt5Access.test(payload.id);
+      sendJson(res, 200, { ok: true, ...result, ...await mt5Access.overview() });
       return;
     }
 
@@ -1328,6 +1396,8 @@ async function handleAuthAdmin(req, res, url) {
       const hashed = hashPassword(password);
       user.passwordSalt = hashed.salt;
       user.passwordHash = hashed.hash;
+      // A locked account has to sign in again before it can send an MT5 ID.
+      store.sessions = store.sessions.filter((item) => item.userId !== user.id || !item.revokedAt);
       await saveAuthStore(store);
       sendJson(res, 200, { ok: true });
       return;
@@ -1358,6 +1428,10 @@ function handleAuth(req, res, url) {
   }
   if (url.pathname === '/api/auth/google') {
     handleAuthGoogle(req, res);
+    return;
+  }
+  if (url.pathname === '/api/auth/mt5') {
+    handleAuthMt5(req, res);
     return;
   }
   if (url.pathname === '/api/auth/logout') {

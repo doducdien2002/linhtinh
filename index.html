@@ -11,28 +11,10 @@
     <link rel="icon" href="/app-icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="stylesheet" href="./fonts/fonts.css?v=1" />
-    <link rel="stylesheet" href="./styles.css?v=20261229-m30" />
+    <link rel="stylesheet" href="./styles.css?v=20270101-mt5" />
     <link rel="stylesheet" href="./customer-ui.css?v=20261229-look" />
+    <link rel="stylesheet" href="./accounts.css?v=20270101-mt5" />
     <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.1.0/dist/lightweight-charts.standalone.production.js"></script>
-    <style>
-      .admin-tabs { display: flex; gap: 8px; margin-bottom: 12px; }
-      .admin-tab-button { background: #1b2231; color: #9fb0c9; border: 1px solid #2f3a4c; border-radius: 6px; padding: 6px 14px; cursor: pointer; font-size: 13px; }
-      .admin-tab-button.admin-tab-active { background: #2f3a4c; color: #fff; }
-      .admin-section.hidden { display: none; }
-      .admin-device-list { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow: auto; }
-      .admin-device-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid #2f3a4c; border-radius: 8px; background: #161c29; }
-      .admin-device-row.blocked { border-color: #ff2d15; background: #2a1216; }
-      .admin-device-info { min-width: 0; flex: 1 1 auto; }
-      .admin-device-info strong { display: block; color: #d1d4dc; font-size: 13px; }
-      .admin-device-info small { display: block; color: #7f8ba3; font-size: 11px; margin-top: 2px; }
-      .admin-device-note { display: flex; gap: 6px; margin: 7px 0 5px; max-width: 520px; }
-      .admin-device-note input { min-width: 0; flex: 1 1 auto; height: 30px; border: 1px solid #2f3a4c; border-radius: 6px; background: #111722; color: #d1d4dc; padding: 0 9px; font-size: 12px; outline: none; }
-      .admin-device-note input:focus { border-color: #229ed9; box-shadow: 0 0 0 3px rgba(34, 158, 217, 0.14); }
-      .admin-device-note button { flex: 0 0 auto; background: #229ed9; color: #fff; border: 1px solid #229ed9; border-radius: 6px; padding: 5px 10px; font-size: 12px; font-weight: 800; cursor: pointer; }
-      .admin-device-actions { display: flex; gap: 6px; flex-shrink: 0; }
-      .admin-device-actions button { background: #1b2231; color: #d1d4dc; border: 1px solid #2f3a4c; border-radius: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer; }
-      .admin-device-actions button.danger { border-color: #ff2d15; color: #ff2d15; }
-    </style>
   </head>
   <body>
     <main class="app-shell">
@@ -134,17 +116,6 @@
 
         <div id="advancedControlsPanel" class="control-hidden hidden" aria-label="Advanced controls">
           <input id="symbolInput" value="XAUUSD" spellcheck="false" />
-          <label class="market-feed-control">
-            <span>Feed</span>
-            <select id="sourceSelect">
-              <option value="twelvedata">TwelveData XAU Live</option>
-              <option value="tradingview" selected>TradingView OANDA thử nghiệm</option>
-            </select>
-          </label>
-          <label class="market-feed-control token-control">
-            <span>API key</span>
-            <input id="tokenInput" class="toolbar-token-input" placeholder="TwelveData (nếu dùng)" title="API key TwelveData" spellcheck="false" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="off" />
-          </label>
           <select id="intervalSelect">
             <option value="1m">1m</option>
             <option value="5m" selected>5m</option>
@@ -292,7 +263,7 @@
         <div id="googleLoginBlock" class="google-login hidden">
           <div class="login-divider"><span>hoặc</span></div>
           <div id="googleButton" class="google-button-host"></div>
-          <small>Lần đầu dùng Google cần admin duyệt mới vào được.</small>
+          <small>Lần đầu vào sẽ cần nhập ID MT5.</small>
         </div>
         <button id="loginSkipButton" class="login-skip" type="button">Xem biểu đồ, chưa cần đăng nhập</button>
       </form>
@@ -423,49 +394,48 @@
       </div>
     </section>
 
-    <section id="adminPanel" class="admin-panel hidden" aria-label="Quản lý tài khoản">
-      <div class="admin-dialog">
-        <div class="admin-head">
-          <div>
-            <strong>Quản lý tài khoản</strong>
-            <span>Theo dõi đăng nhập, khóa/mở và đổi mật khẩu người dùng.</span>
-          </div>
-          <button id="closeAdminButton" type="button">Đóng</button>
-        </div>
-
-        <div class="admin-tabs">
-          <button id="adminTabUsers" class="admin-tab-button admin-tab-active" type="button">Tài khoản</button>
-          <button id="adminTabDevices" class="admin-tab-button" type="button">Thiết bị</button>
-        </div>
-
-        <section id="adminUsersSection" class="admin-section">
-          <div id="adminPendingBox" class="admin-pending hidden">
-            <strong>Chờ duyệt <span id="adminPendingCount">0</span></strong>
-            <div id="adminPendingList"></div>
-          </div>
-          <form id="allowEmailForm" class="create-user-form allow-email-form">
-            <input id="allowEmailInput" type="email" placeholder="Duyệt trước Gmail (VD: ten@gmail.com)" required spellcheck="false" />
-            <button type="submit">Duyệt Gmail</button>
-          </form>
-          <form id="createUserForm" class="create-user-form">
-            <input id="newUsername" placeholder="Tài khoản mới" required spellcheck="false" />
-            <input id="newPassword" placeholder="Mật khẩu mới (12+ ký tự)" minlength="12" required type="password" />
-            <select id="newRole">
-              <option value="user">User</option>
-              <option value="admin">Admin</option>
-            </select>
-            <button type="submit">Thêm</button>
-          </form>
-          <div id="adminError" class="admin-error"></div>
-          <div id="adminUserList" class="admin-user-list"></div>
-        </section>
-
-        <section id="adminDevicesSection" class="admin-section hidden">
-          <div id="adminDeviceError" class="admin-error"></div>
-          <div id="adminDeviceList" class="admin-device-list"></div>
-        </section>
+    <dialog id="mt5Gate" class="mg" aria-labelledby="mt5GateTitle">
+      <div data-gate="ask">
+        <header class="mg-head">
+          <span class="mg-icon" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2.5" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg></span>
+          <span><strong id="mt5GateTitle" data-gate="title">ID MT5 không hợp lệ</strong><small data-gate="name"></small></span>
+        </header>
+        <p>Web chỉ mở cho ID MT5 đăng ký dưới hệ thống của chúng tôi. Nhập đúng ID là tài khoản được mở ngay.</p>
+        <div class="mg-video" data-gate="video" hidden></div>
+        <form class="mg-form" data-gate="form" novalidate>
+          <label for="mt5GateInput">ID MT5 của bạn</label>
+          <input id="mt5GateInput" inputmode="numeric" autocomplete="off" maxlength="16" placeholder="Nhập dãy số ID" aria-describedby="mt5GateAnswer" />
+          <p id="mt5GateAnswer" data-gate="answer" role="status"></p>
+          <button type="submit" class="am-button gold big">Kiểm tra ID</button>
+        </form>
+        <button type="button" class="mg-other" data-gate="other">Đăng nhập tài khoản khác</button>
       </div>
-    </section>
+      <div class="mg-done" data-gate="done" hidden>
+        <span class="mg-icon" aria-hidden="true"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4.500 4.500L19 7.500" /></svg></span>
+        <strong>ID hợp lệ, đã mở khóa</strong>
+        <p data-gate="accepted"></p>
+        <button type="button" class="am-button gold big" data-gate="enter">Vào dùng ngay</button>
+      </div>
+    </dialog>
+
+    <dialog id="adminPanel" class="am" aria-label="Quản lý tài khoản">
+      <header class="am-head">
+        <h2 class="am-title">Tài khoản</h2>
+        <button type="button" class="am-close" aria-label="Đóng">&times;</button>
+      </header>
+      <nav class="am-nav" aria-label="Mục quản lý">
+        <button type="button" data-tab="users"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4" /><path d="M2 21c0-4 3-6 7-6s7 2 7 6M16 4a4 4 0 0 1 0 8M18 15c2.500.6 4 2.500 4 6" /></svg>Tài khoản</button>
+        <button type="button" data-tab="ids"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3" /><path d="M6 10h5M6 14h8M17 10v4" /></svg>ID MT5</button>
+        <button type="button" data-tab="devices"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3" /><path d="M11 18h2" /></svg>Thiết bị</button>
+        <button type="button" data-tab="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></svg>Cài đặt</button>
+      </nav>
+      <div class="am-body"></div>
+      <dialog class="am-sheet" aria-label="Tài khoản đang chọn">
+        <div class="am-sheet-body"></div>
+        <button type="button" class="am-button" data-close>Đóng</button>
+      </dialog>
+      <p class="am-toast" role="status" hidden></p>
+    </dialog>
 
     <script src="./symbol-catalog.js?v=20261217-sym"></script>
     <script src="./symbol-picker.js?v=20261217-sym"></script>
@@ -475,7 +445,7 @@
     <script src="./rt-zones.js?v=20261228-near"></script>
     <script src="./trend-structure.js?v=20261228-flip2"></script>
     <script src="./smc-layer.js?v=20261222-smc1"></script>
-    <script src="./app.js?v=20261229-h1"></script>
+    <script src="./app.js?v=20270101-mt5"></script>
     <section id="learnPanel" class="learn-panel" hidden aria-label="Khóa học">
       <header class="learn-top">
         <button type="button" class="learn-icon" data-learn="back" aria-label="Danh sách bài" hidden>&#8592;</button>
@@ -486,10 +456,12 @@
       <div class="learn-body"></div>
     </section>
     <script src="./price-alerts.js?v=20261228-rtpush"></script>
+    <script src="./mt5-gate.js?v=20270101-mt5"></script>
+    <script src="./admin-panel.js?v=20270101-mt5"></script>
     <script src="./avatar.js?v=20261228-avt1"></script>
     <script src="./order-text.js?v=20261228-tl2"></script>
     <script src="./signal-box.js?v=20261229-h2"></script>
     <script src="./learn.js?v=20261222-free1"></script>
-    <script src="./mobile-layout.js?v=20261228-chat3"></script>
+    <script src="./mobile-layout.js?v=20270101-tv"></script>
   </body>
 </html>

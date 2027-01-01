@@ -39,10 +39,6 @@
         document.querySelector('#advancedControlsButton'),
       ],
     },
-    {
-      title: 'Nguồn dữ liệu',
-      pick: () => [document.querySelector('#tokenInput')],
-    },
   ];
 
   // Sheet + backdrop + ☰ button.
